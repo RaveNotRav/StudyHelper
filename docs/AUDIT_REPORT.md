@@ -497,4 +497,50 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | Electron main / `webSecurity:false` / icon path | `electron/MyApp/main.js:46`, `:7` |
 | Root entry/dev scripts | `package.json:6,12` |
 
-**End of report.** STOP: awaiting user selection for the first implementation item.
+## Phase 6 - Rewrite Plan (Option C) & Progress Log
+
+**Approved approach:** incremental rewrite in JavaScript + JSDoc (no TypeScript). The existing minified bundle remains the running UI and reference until the final swap in Task 10. Source recovery was ruled out in Phase 3.5.
+
+### Scope and order
+
+| Task | Module | Scope |
+|---|---|---|
+| 0 | Tooling + Electron entry | Vitest/RTL/fake-indexeddb setup; root `electron/main.js`, `preload.js`, `launch.js`; scripts; static entry test |
+| 1 | `src/lib` | IDs, Blob/dataURL helpers, formatters |
+| 2 | `src/quiz/scoring` | Empty-answer rejection, exact/fuzzy rules, real percentages |
+| 3 | `src/db` | DB v3 (`documents`, `files`, `quizzes`), Blob storage, cascade delete, error propagation, quiz history reads |
+| 4 | `src/quiz/extraction` | Sentences, definitions, educational/metadata filters |
+| 5 | `src/quiz/builders` | `multipleChoice`, `trueFalse`, `fillBlank`, `identification`, `matchmaking` only |
+| 6 | `src/quiz/validation` | Schema checks, source grounding, answer-leak detection |
+| 7 | `src/quiz/engine` + `random` | Mode/count honoring, no 30 cap, seeded RNG, dedupe |
+| 8 | `src/parsers` | PDF/PPTX parsing, Blob output, local PDF worker |
+| 9 | `src/components` | Mode picker, quiz container/results/history, error states |
+| 10 | Final swap | `src/main.jsx` -> new `AppShell`; bundle retired as reference |
+
+**Deferred (later):** `essay`, `math_solving`, and `programming` builders are out of scope for this rewrite and remain only in the legacy bundle. They are marked **Later** in the fix register.
+
+### Bug mapping retained
+
+- **F1** fake 100% -> Task 2 + Task 9
+- **F2** fill-in-blank answer leak -> Task 5
+- **F3** empty-answer validation -> Task 2
+- **F4** mode picker -> Task 7 + Task 9
+- **F5** 30-question cap -> Task 7
+- **F6** write-only quizzes store -> Task 3 + Task 9
+- **F7** cascade delete -> Task 3
+- **F8** base64 storage -> Task 3 + Task 8
+- **F9** swallowed DB errors -> Task 3
+- **E1** broken root Electron entry -> Task 0
+- **E2** dead matchmaking UI -> Task 5 + Task 9
+- **E3** true/false grammar -> Task 5
+- **E4** CDN assets/offline claim -> Task 8 (and later CSS)
+- **E5** duplicate IPC registration -> Task 0
+
+### Progress log
+
+| Date | Task | Status | Evidence |
+|---|---|---|---|
+| 2026-10-21 | Baseline | Done | `git init`; baseline commit `f979f0c` |
+| 2026-10-21 | Task 0 | Done | Vitest 5 + RTL + fake-indexeddb; 5 entry tests pass; `npm run build` passes; `electron:dev` smoke launched main/renderer against `localhost:5173` |
+
+**End of report.** Rewrite in progress; see the progress log above.
