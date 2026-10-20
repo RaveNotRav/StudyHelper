@@ -1,0 +1,54 @@
+{
+  "name": "study-helper",
+  "productName": "StudyHelper",
+  "version": "1.0.1",
+  "description": "Offline Neumorphic Desktop Application for Students to Study PDF & PPTX files with 5 interactive quiz modes",
+  "main": "electron/main.js",
+  "author": "StudyHelper Team",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "electron:dev": "concurrently \"vite\" \"cross-env WAIT_ON_WEB=true node electron/launch.js\"",
+    "electron:build": "vite build && electron-builder",
+    "build:exe": "vite build && electron-builder --win"
+  },
+  "dependencies": {
+    "canvas-confetti": "^1.9.2",
+    "jimp": "^1.6.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.344.0",
+    "pdfjs-dist": "^6.3.289",
+    "png-to-ico": "^2.1.8",
+    "rcedit": "^5.0.2",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.66",
+    "@types/react-dom": "^18.2.22",
+    "@vitejs/plugin-react": "^6.1.1",
+    "concurrently": "^8.2.2",
+    "cross-env": "^7.0.3",
+    "electron": "^44.3.0",
+    "electron-builder": "^26.15.3",
+    "vite": "^8.2.2"
+  },
+  "build": {
+    "appId": "com.studyhelper.app",
+    "productName": "StudyHelper",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*"
+    ],
+    "win": {
+      "target": [
+        "dir"
+      ],
+      "icon": "public/icon.ico"
+    }
+  }
+}

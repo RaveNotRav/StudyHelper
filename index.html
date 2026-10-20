@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/x-icon" href="/icon.ico" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StudyHelper - Offline Personal Learning Software</title>
+    <style>
+      .neu-card.neu-inset {
+        overflow: auto !important;
+      }
+
+      .neu-card.neu-inset div:has(> canvas) {
+        width: max-content !important;
+        max-width: none !important;
+      }
+
+      .neu-card.neu-inset canvas {
+        width: auto !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

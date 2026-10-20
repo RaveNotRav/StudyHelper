@@ -1,0 +1,19 @@
+# Node dependencies
+node_modules/
+.pnpm-store/
+
+# Production build outputs
+dist/
+dist-electron/
+electron/MyApp/node_modules/
+electron/MyApp/dist/
+coverage/
+
+# Environment and local files
+.env
+.env.local
+*.log
+
+# Editor & OS files
+.DS_Store
+Thumbs.db

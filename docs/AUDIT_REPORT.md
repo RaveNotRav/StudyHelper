@@ -1,0 +1,500 @@
+# StudyHelper Audit Report
+- **Project:** StudyHelper (`study-helper` v1.0.1)
+- **Audit root:** `C:\Users\brain\Downloads\StudyHelper-main\StudyHelper-main`
+- **Audit date:** 2026-10-21
+- **Scope:** Electron/React/IndexedDB desktop study app
+- **Status:** Phases 1–4 complete; Phase 5 awaiting approval
+- **Source changes:** None. Only `npm run build` regenerated `dist/`; temporary harnesses live outside the repo.
+
+> **Scope note:** The originally requested FastAPI/PEC 2017/SQLite audit does not apply to this project. There is no Python backend, no FastAPI, no SQLite database, and no PEC 2017 clearance logic. Those sections are marked N/A; the equivalent audit targets are the Electron shell, IndexedDB persistence, and the client-side quiz engine.
+
+---
+
+## Executive Summary
+
+StudyHelper looks and feels like a finished product: the neumorphic UI renders, PPTX and PDF upload/parsing work, documents persist in IndexedDB, and the viewer displays content. The core study feature, however, is not reliable.
+
+**Critical findings**
+
+1. **The current source cannot reproduce/run the Electron app.** `package.json:6` points to `electron/main.js`, and `electron:dev` points to `electron/launch.js`; neither file exists. Only a nested copy exists at `electron/MyApp/*`.
+2. **Quiz generation returns zero questions for realistic documents.** A real PPTX with eight definition-style sentences produced: “There is not enough unique information in this lesson to generate valid questions.” All quiz types tested returned 0.
+3. **Answer validation accepts empty and partial answers.** `checkAnswerMatch('', 'Nucleus')` returns `close`; `checkOutputMatch('cat', 'bat')` returns `close`; `checkOutputMatch('', 'print(1)')` returns `close`.
+4. **The generated quiz content has correctness/grammar defects.** The fill-in-the-blank builder creates `_____ refers to Photosynthesis.` with answer `Photosynthesis`; true/false creates `Photosynthesis is converts light energy...`.
+
+**High-impact findings**
+- Quiz result screen hard-codes **100%** (`studyhelper-bundle.js:38`).
+- `QuizContainer` ignores its `quizType` prop, always requests `mixed`, and truncates to **30** questions despite the “50-Question” claim.
+- Quiz results are written but never read; there is no history UI.
+- IndexedDB write failures are swallowed and still reported as success; full base64 files are stored; deleted documents leave orphan quizzes.
+- `webSecurity: false`; no CSP; Google Fonts are fetched from the network; PDF worker is configured from a CDN.
+- PDF parsing/viewer works, but the viewer eagerly renders every page and re-renders all pages on every zoom step.
+- There is no test script, no lint script, no typecheck script, and no test files.
+- The application logic is a 689 KB minified bundle with no unminified source.
+
+**Verified positives**
+- `npm run build` succeeds.
+- Vite dev server serves the app; headless Edge renders it.
+- A real PPTX upload parses, persists, displays all slides, and opens in the viewer.
+- A real PDF upload parses and renders; it also parsed with browser networking disabled.
+- Electron `nodeIntegration: false` and `contextIsolation: true` are correctly set in the actual main process.
+
+**Release recommendation:** Do not present this as a working quiz/study product until P0-1 through P0-4 are fixed and covered by tests.
+
+---
+## Phase 1 — Project Context & File Map
+### 1.1 Actual technology stack
+
+| Layer | Technology | Evidence |
+|---|---|---|
+| Desktop shell | Electron `44.3.0` (root), `31.x` in nested copy | `package.json:33`; `electron/MyApp/package.json` |
+| Build/dev | Vite `8.2.2`, React plugin, `electron-builder` `26.15.3` | `package.json:27-35`; `vite.config.js` |
+| UI | React `18.3.1`, JSX runtime bundled | `src/vendor/studyhelper-bundle.js`; installed versions |
+| Persistence | IndexedDB `StudyHelperDB` v2 | `studyhelper-bundle.js:30` |
+| PDF | `pdfjs-dist` `6.3.289` | installed dependency; `studyhelper-bundle.js:39` |
+| PPTX | JSZip `3.10.1` + DOMParser | `studyhelper-bundle.js:42` |
+| Styling | Custom CSS, neumorphic design, dark-theme variables | `src/vendor/studyhelper.css` |
+| Extras | `canvas-confetti`, Web Audio API | bundle |
+
+### 1.2 Entry points
+
+| Entry | Status | Notes |
+|---|---|---|
+| `index.html:25` → `src/main.jsx` | Works | `src/main.jsx` is only 2 lines: imports CSS and vendor bundle |
+| `package.json:6` → `electron/main.js` | **Missing** | Root `electron/` contains only `MyApp/` |
+| `package.json:12` → `electron/launch.js` | **Missing** | `electron:dev` cannot start |
+| `electron/MyApp/main.js` | Present | Actual Electron main; not wired to root scripts |
+| `electron/MyApp/launch.js` | Present | Waits for Vite on `localhost:5173`, then runs `electron .` |
+| `electron/MyApp/preload.js` | Present | Exposes window controls/app-icon API |
+| `dist-electron/win-unpacked/resources/app.asar` | Present | Contains `electron/main.js`, `launch.js`, `preload.js`, and `dist/` |
+
+The packaged asar still contains the missing root Electron files, and they are hash-identical to the `electron/MyApp` copies. This proves the app was packaged from an earlier root layout; the current source tree was reorganized incorrectly.
+
+### 1.3 File inventory
+
+| Path | Size / shape | Role |
+|---|---|---|
+| `src/vendor/studyhelper-bundle.js` | 689,436 bytes, 46 physical lines | All application logic/UI, minified |
+| `src/vendor/studyhelper.css` | 5,552 bytes | All styles; imports Google Fonts |
+| `src/main.jsx` | 76 bytes | Mounts vendor bundle |
+| `electron/MyApp/main.js` | 3,751 bytes | Electron main, IPC, icon settings |
+| `electron/MyApp/preload.js` | 563 bytes | Context bridge |
+| `electron/MyApp/launch.js` | 646 bytes | Dev launcher |
+| `electron/MyApp/package.json` | v1.0.0 | Stale nested app metadata |
+| `electron/MyApp/dist/` | Nested build artifacts | Duplicate/broken packaged copy |
+| `dist/` | 688.72 kB JS + 5.55 kB CSS + icon | Current web build |
+| `dist-electron/win-unpacked/` | Packaged app | 79 MB app.asar; 5,944 entries |
+| `README.md` | 2,115 bytes | Feature claims, install/dev docs |
+| `public/icon.ico`, `build/icon.ico`, `icon.ico` | 285,478 bytes each | Duplicate icons |
+
+### 1.4 Commands
+
+`npm run build` passes; `npm run dev` serves port 5173; `node electron/launch.js` fails with `MODULE_NOT_FOUND`; `npm test`, `npm run lint`, and `npm run typecheck` are missing.
+
+### 1.5 Scope boundary / N/A
+
+| Requested area | Result |
+|---|---|
+| FastAPI endpoints | **N/A** — no backend |
+| PEC 2017 clearance rules | **N/A** — no rule engine |
+| SQLite schema | **N/A** — IndexedDB instead |
+| pytest/pytest-asyncio/pytest-cov | **N/A** — no Python project |
+
+The only rule-like logic is the quiz source-grounding/validation pipeline, audited below.
+
+---
+## Phase 2 — Architecture & Data Flow
+
+### 2.1 High-level flow
+
+```text
+Electron main process
+  ├─ BrowserWindow (frameless, 1280x830)
+  ├─ preload contextBridge: window controls + app icon IPC
+  └─ renderer loads dist/index.html (prod) or localhost:5173 (dev)
+
+Renderer (single React app in minified bundle)
+  ├─ App state: theme, view, documents, selected document, quiz type
+  ├─ Library: upload, search, edit title, delete, open, quiz
+  ├─ DocumentViewer: PPTX slide cards / PDF canvas pages
+  └─ QuizContainer: generate, answer, score, result screen
+        │
+        └─ IndexedDB StudyHelperDB v2
+             ├─ documents: id, title, fileName, fileType, fileSize,
+             │             pageCount, parsedText, slides, fileDataBase64
+             └─ quizzes: id, docId, quizType, score, maxScore, createdDate
+```
+
+### 2.2 Electron process
+- `BrowserWindow` is frameless; title bar is custom.
+- `nodeIntegration: false`, `contextIsolation: true` — good.
+- `preload` exposes only `minimize/maximize/close`, app-icon choose/set/reset/get.
+- `setWindowOpenHandler` opens `http(s)` externally; non-http(s) windows are allowed.
+- No `will-navigate` guard.
+- `webSecurity: false` is set “to allow local blob/file streams” (`electron/MyApp/main.js:46`).
+- Default icon path is `../public/icon.ico` (`main.js:7`); `public/icon.ico` is not in `app.asar`.
+- `mainWindow.webContents.session.clearCache()` runs on every window creation.
+
+### 2.4 IndexedDB schema
+
+`DB_NAME = 'StudyHelperDB'`, `DB_VERSION = 2` (`studyhelper-bundle.js:30`).
+
+| Store | keyPath | Indexes |
+|---|---|---|
+| `documents` | `id` | `uploadDate`, `title` |
+| `quizzes` | `id` | `docId`, `createdDate` |
+
+Observed document fields include `id`, `uploadDate`, `title`, `fileName`, `fileType`, `fileSize`, `pageCount`, `parsedText`, `slides`, and `fileDataBase64`. PDF parser also returns `fileDataBase64`; PPTX parser returns `fileDataBase64` plus slide `images` data URLs.
+
+### 2.5 Data flows
+
+**Upload/parse:** `Library` accepts drop/click → `App` routes `.pdf` to `parsePDFFile` (`studyhelper-bundle.js:39`) or `.pptx/.ppt` to `parsePPTXFile` (`:42`) → parser returns metadata/text/slides/`fileDataBase64` → `saveDocument` writes to `documents` → `getAllDocuments` reloads sorted by `uploadDate`.
+
+**Quiz:** `QuizContainer` calls `generateQuiz(c, 'mixed', 50)` → extraction/builders/schema validation/`auditSourceGrounding` → shuffle/cap → `QuizContainer` re-caps to 30 → `saveQuizResult` writes `quizzes` (percentage display is hard-coded 100%).
+
+### 2.6 API / PEC equivalence
+- **No HTTP API, no FastAPI routes, no SQLite.** All parsing, generation, scoring, and persistence are client-side.
+- **No PEC 2017 clearance rules.** There is no concept of prior period, clearance, penalty, or tax computation.
+- The closest equivalent to a business-rules engine is the quiz pipeline: `extractDefinitions` → type builders → schema validation → source grounding. That pipeline is the main source of defects.
+
+---
+## Phase 3 — Feature Audit
+
+### 3.1 Claimed vs actual
+
+| README claim | Actual | Verdict |
+|---|---|---|
+| “100% Offline” | Core parsing works offline; page load still fetches `fonts.googleapis.com` / `fonts.gstatic.com`; PDF worker configured from cdnjs | **Partial / claim overstated** |
+| “Import PowerPoint and PDF” | Both work; real PPTX and PDF uploads parsed successfully | **Pass** |
+| “Read full document text continuously” | PPTX slides and PDF pages render; PDF text is canvas-based | **Pass** |
+| “IndexedDB saves imported files, edit titles, search by keyword, delete” | IndexedDB works; edit/delete implemented; search only title/fileName, not content | **Partial** |
+| “Smart 50-Question Hard Quiz Engine” | Requests 50, displays max 30, and returned 0 for realistic content | **Fail** |
+| “5 Interactive Quiz Types” | 7 types declared; matchmaking UI is dead; sample produced only 3 types with grounding disabled | **Fail / misleading** |
+| “MCQ with challenging distractors” | Builder exists but requires 3 distractors with topic score ≥3; no MCQ in sample | **Unverified / fragile** |
+| “True/False inverted assertions” | Builder exists; produces ungrammatical statements | **Partial** |
+| “Fill in the Blanks with character length hints” | Builder exists; definition path leaks the answer; no length hints found | **Fail** |
+| “Identification with exact terminology” | Builder exists; works, but prompts can be awkward | **Partial** |
+| “Matchmaking Game” | UI branch exists; no generator and `QUESTION_TYPES` excludes it | **Not implemented** |
+| “Light & Dark mode” | Toggle works; app forces light on mount; not persisted | **Partial** |
+| “Custom app icon” | IPC works in dev; packaged default icon path is missing | **Partial** |
+| “Audio feedback & confetti” | Present | **Pass** |
+
+### 3.2 Quiz engine deep dive (critical)
+
+**3.2.1 `extractDefinitions` is lossy**
+
+On an eight-sentence biology document, it extracted only **one** definition:
+
+```text
+DEF {
+  term: "Photosynthesis",
+  definition: "which plants convert light energy into chemical energy",
+  source_sentence: "Photosynthesis is the process by which plants convert light energy into chemical energy."
+}
+```
+
+It found 0 key concepts and 1 usable fact. This is not a viable basis for a 50-question quiz.
+
+**3.2.2 `buildDefinitionQuestions` leaks answers and creates bad grammar**
+
+For that one definition it generated three questions:
+
+```text
+identification | What is the term for "which plants convert light energy into chemical energy" | answer: Photosynthesis
+fill_in_blank  | _____ refers to Photosynthesis. | answer: Photosynthesis
+true_false     | Photosynthesis is which plants convert light energy into chemical energy. | answer: true
+```
+- The fill-in-the-blank prompt literally contains its answer.
+- The true/false statement is ungrammatical because `tfJoin` inserts “is” before a definition that already begins with a verb.
+- The identification prompt exposes the definition but is awkward.
+
+**3.2.3 `auditSourceGrounding` rejects valid paraphrases**
+
+`validateSourceGrounded` (`studyhelper-bundle.js:27`) requires the normalized question text to be a substring of a source/definition string, or vice versa. Definition-based questions are paraphrases; they fail this test. `auditSourceGrounding` (`:37`) filters out those questions.
+
+Verified behavior:
+
+```text
+mixed     => 0 questions
+random    => 0 questions
+multiple_choice => 0
+true_false => 0
+identification => 0
+fill_in_blank => 0
+essay => 0
+math_solving => 0
+programming => 0
+```
+
+With grounding disabled in a temporary copy, the same content produced **6** questions:
+
+```text
+fill_in_blank | _____ refers to Osmosis. | answer: Osmosis
+identification | What is the term for "converts light energy into chemical energy" | answer: Photosynthesis
+fill_in_blank | _____ refers to Photosynthesis. | answer: Photosynthesis
+true_false | Photosynthesis is converts light energy into chemical energy. | answer: true
+true_false | Photosynthesis is moves water across a semipermeable membrane. | answer: false
+identification | What is the term for "moves water across a semipermeable membrane" | answer: Osmosis
+```
+
+So the grounding stage is not a quality filter; it is a functional blocker. The underlying builders are also not producing publishable content.
+
+**3.2.4 End-to-end reproduction**
+
+A real PPTX was created with 8 definitions, uploaded through the UI, parsed, saved, and listed. Clicking **Generate Quiz** produced:
+
+```text
+Quiz Generation Notice
+There is not enough unique information in this lesson to generate valid questions.
+```
+
+This was reproduced with both seeded and uploaded documents.
+
+**3.2.5 Answer matching accepts empty/partial answers**
+
+`checkAnswerMatch` (`studyhelper-bundle.js:30`):
+
+```text
+checkAnswerMatch('', 'Nucleus')   => 'close'
+checkAnswerMatch('a', 'ATP')      => 'close'
+```
+
+`checkOutputMatch` (`:30`):
+
+```text
+checkOutputMatch('cat', 'bat')         => 'close'
+checkOutputMatch('', 'print(1)')       => 'close'
+```
+
+Cause: `et.includes(rt) || rt.includes(et)` treats the empty string as a substring of everything, and short answers use a Levenshtein threshold of 2. The fill-in/identification input’s Enter handler submits without checking for empty input, even though the submit button is disabled.
+
+**3.2.6 `QuizContainer` contract violations**
+- It receives `quizType` but calls `generateQuiz(c, 'mixed', 50)` (`studyhelper-bundle.js:37`).
+- It caps the displayed quiz to 30 (`:38`).
+- The loading copy says “Generating 50-Question Hard Mixed Quiz...”.
+- The result screen renders `[100, '%']` unconditionally (`:38`), so every result looks perfect.
+- `saveQuizResult` hard-codes `quizType: 'random_mixed_50'` (`:38`).
+- No code reads the `quizzes` store; results are write-only.
+- “Start Another Quiz” reloads the entire app (`window.location.reload()`) instead of starting another quiz.
+
+### 3.3 Document parsing and viewer
+
+**PPTX**
+- Upload, JSZip parse, slide text extraction, IndexedDB save, and viewer all worked with a real minimal PPTX.
+- Viewer displayed all slides continuously; no pagination needed.
+- It renders only `c.images[0]` per slide, so additional images on a slide are discarded.
+- Extracts every `ppt/media` image into a data URL map; this can duplicate storage and bloat IndexedDB.
+- Legacy `.ppt` is rejected with a helpful message.
+
+**PDF**
+- Upload, pdf.js parse, IndexedDB save, and viewer worked with a real minimal PDF.
+- Parsing also succeeded with browser networking disabled, demonstrating offline-capable fallback.
+- The viewer renders **all pages eagerly** in a loop (`DocumentViewer`, `studyhelper-bundle.js:15`), appending canvases into the DOM.
+- `useEffect` depends on zoom (`rt`), so every zoom step clears and re-renders every page.
+- Each re-render decodes the full base64 PDF again and creates a new pdf.js document; no `destroy()`/cancel path was found.
+- No local PDF worker asset exists in `dist/`; `GlobalWorkerOptions.workerSrc` points to cdnjs (`:39`). Offline fallback worked in the test, but the external dependency is unnecessary and fragile under CSP.
+- No page virtualization, no image/page caching, no worker offload.
+
+### 3.4 Storage and library behavior
+- `sanitizeForIndexedDB` skips only `fileData`, `buffer`, and `arrayBuffer` (`studyhelper-bundle.js:30`); it does **not** skip `fileDataBase64`.
+- Both parsers return full `fileDataBase64` (PDF `:39`, PPTX `:42`), so entire source files are stored in IndexedDB as base64 (about 33% larger than binary).
+- PPTX slide images are stored as data URLs in `slides[].images`.
+- `saveDocument` logs IndexedDB put errors and then resolves the document id anyway (`:30`); `saveQuizResult` does the same. UI can show success while nothing was saved.
+- `deleteDocument` only deletes from `documents`; associated `quizzes` records are left behind.
+- No file-size limit; no quota handling; no duplicate detection; no cleanup of old quiz records.
+- Search filters only `title` and `fileName` (`:8`), not `parsedText`.
+- `getAllDocuments` sorts by upload date; on read failure it logs and returns `[]`.
+
+### 3.5 UI/UX
+- Mojibake is present in UI strings, e.g., the metadata bullet renders as `ΓÇó`; warning/check icons use strings such as `ΓÜá∩╕Å` and `Γ£à` (`studyhelper-bundle.js:38`).
+- `README.md` likewise contains mojibake (`README.md:1,7,22,46`) and a duplicated UTF-16-style tail (`README.md:53-55`).
+- Dark mode toggles `data-theme`, but `App` forces `light` on mount and nothing persists the choice; it resets on reload.
+- No app-level error boundary was found; a render error can blank the app.
+- Icon-only window/nav buttons generally lack `aria-label`; accessibility is weak.
+- No upload progress beyond a boolean “processing” state; no cancel.
+- No duplicate-file warning; uploading the same file twice creates two records.
+- No confirmation/undo for delete beyond the custom modal.
+- The import card’s entire surface is a transparent file input; accessible but unconventional.
+
+### 3.6 Security
+
+| Issue | Evidence | Impact |
+|---|---|---|
+| `webSecurity: false` | `electron/MyApp/main.js:46` | Disables same-origin/CORS protections in a renderer that parses untrusted PDF/PPTX content |
+| No CSP | `index.html` has no `Content-Security-Policy` | Remote scripts/styles/fonts are not restricted |
+| Google Fonts fetched | `src/vendor/studyhelper.css:1`; verified requests to `fonts.googleapis.com` and `fonts.gstatic.com` | Privacy/offline contradiction; supply-chain surface |
+| PDF worker from CDN | `studyhelper-bundle.js:39` | External code/config; fragile under CSP/offline |
+| No `will-navigate` guard | `electron/MyApp/main.js` | Remote navigation could retain preload privileges |
+| Allowed non-http(s) window opens | `setWindowOpenHandler` returns `allow` by default | Could open unexpected schemes |
+| Preload exposure | `preload.js` | Minimal and appropriate; no Node API leakage |
+| `nodeIntegration: false`, `contextIsolation: true` | `main.js:44-45` | Good baseline |
+
+`npm audit` reports **12 vulnerabilities**: 1 critical, 3 high, 8 moderate. The critical is transitive `shell-quote`; most findings are in the build toolchain (`electron-builder`/`app-builder-lib`/`@electron/get`) rather than runtime app code. They still matter for CI/build supply chain.
+
+### 3.7 Packaging and maintainability
+- Root `electron/main.js`, `launch.js`, and `preload.js` are absent; `electron/MyApp/*` is a stale v1.0.0/Electron-31 duplicate with its own `dist/`. The packaged asar still contains the missing files, hash-identical to the MyApp copies, so the shipped exe may work while current source cannot rebuild it.
+- The app has no readable source: `src/main.jsx` imports a prebuilt 689 KB minified bundle. `jimp`, `png-to-ico`, and `rcedit` appear unused; icons/bundles are duplicated across `src`, `MyApp`, and build outputs.
+- Vite warns about CJS config and direct `eval` (`studyhelper-bundle.js:8474:24`, pdf.js internals); the 688.72 kB chunk has no splitting. `app.asar` contains `dist/icon.ico` but not `public/icon.ico`, so `defaultIconPath` is missing in packaged builds. README is stale and corrupted.
+
+### 3.8 Findings register
+
+| ID | Severity | Finding | Evidence | Impact |
+|---|---|---|---|---|
+| F-01 | 🔴 Critical | Electron entry points missing; source cannot run/build reliably | `package.json:6,12`; no `electron/main.js`/`launch.js`; `node electron/launch.js` fails | Dev workflow and reproducible packaging broken |
+| F-02 | 🔴 Critical | Quiz generation returns 0 for realistic content | `studyhelper-bundle.js:27,37`; E2E notice; 9/9 type variants returned 0 | Core feature unusable |
+| F-03 | 🔴 Critical | Empty/partial answers accepted | `studyhelper-bundle.js:30`; `checkAnswerMatch('','Nucleus')='close'`; `checkOutputMatch('cat','bat')='close'` | False correctness; broken assessment |
+| F-04 | 🔴 Critical | Fill-in-blank leaks answer; T/F grammar corrupt | `studyhelper-bundle.js:19,22`; generated examples | Quiz content invalid |
+| F-05 | 🟠 High | Result percentage hard-coded 100% | `studyhelper-bundle.js:38` | Misleading performance report |
+| F-06 | 🟠 High | `quizType` ignored; 30-question cap; 50-question claim | `studyhelper-bundle.js:37-38` | Feature contract broken |
+| F-07 | 🟠 High | Quiz history write-only | `saveQuizResult`; no read path | Results cannot be reviewed |
+| F-08 | 🟠 High | IndexedDB errors swallowed; full base64 stored; orphans | `studyhelper-bundle.js:30,39,42` | Silent data loss, quota risk, stale data |
+| F-09 | 🟠 High | `webSecurity:false`, no CSP, remote fonts/worker | `main.js:46`; `index.html`; CSS `:1`; bundle `:39` | Security/privacy/offline weakness |
+| F-10 | 🟠 High | PDF viewer eager-renders all pages and re-renders on zoom | `studyhelper-bundle.js:15` | Freezes/memory blow-up on large PDFs |
+| F-11 | 🟠 High | No tests, lint, typecheck, CI | `package.json:8-15`; commands fail | No regression safety |
+| F-12 | 🟠 High | Minified 689 KB bundle is the only source | `src/main.jsx`; vendor bundle | Maintainability/repairability severely limited |
+| F-13 | 🟢 Medium | Search excludes document content | `studyhelper-bundle.js:8` | “Search by keyword” is partial |
+| F-14 | 🟢 Medium | Theme resets; mojibake; weak ARIA | `studyhelper-bundle.js:38,45`; README | Polish/accessibility issues |
+| F-15 | 🟢 Medium | Stale nested MyApp package/build/version | `electron/MyApp/package.json`; `dist/` | Confusion, bloat, wrong deps |
+| F-16 | 🟢 Medium | 12 npm audit findings (1 critical transitive) | `npm audit` | Build supply-chain risk |
+| F-17 | 🟢 Medium | PPTX only shows first image per slide | `studyhelper-bundle.js:15` | Visual content loss |
+| F-18 | 🟢 Medium | Dead matchmaking branch; no generator | `studyhelper-bundle.js:20,38` | Claimed quiz type absent |
+
+---
+## Phase 4 — Real Testing
+
+Environment: Windows/PowerShell 5.1, Node v24.21.0, Microsoft Edge headless with fresh temp profiles.
+
+### 4.1 Build
+
+```text
+npm run build
+✓ 7 modules transformed.
+dist/index.html                   0.81 kB │ gzip:   0.43 kB
+dist/assets/index-DKkd3fOo.css    5.55 kB │ gzip:   1.78 kB
+dist/assets/index-aPFNPjiC.js   688.72 kB │ gzip: 201.29 kB
+✓ built in 458ms
+```
+
+Warnings:
+- ESM syntax in CJS-loaded config (`vite.config.js:1`).
+- Direct `eval` at `src/vendor/studyhelper-bundle.js:8474:24`.
+- Chunk >500 kB; no code splitting.
+
+### 4.3 Electron launch
+
+```text
+node electron/launch.js
+Error: Cannot find module '...\electron\launch.js'
+```
+
+`package.json:6` also points to the absent `electron/main.js`. This is a source/packaging regression, not a runtime guess.
+
+### 4.4 Browser smoke tests
+
+**Empty app**
+- Dev server returned 200; bundle returned 200 / 2,823,224 bytes.
+- Headless Edge rendered: `StudyHelper Desktop`, `Your Study Library`, `No Documents Found`, `Import`.
+- `Generate Quiz` correctly absent with an empty library.
+
+**Seeded document**
+- Seeded IndexedDB with a plausible 8-line biology document.
+- Library card appeared with `Read File` and `Generate Quiz`.
+- Clicking `Generate Quiz` showed the “not enough unique information” notice.
+
+**Real PPTX upload**
+- Generated a valid minimal PPTX with 2 slides / 8 definitions and uploaded via the real file input using CDP.
+- Result: `biology_upload`, `2 Pages/Slides`, `2 KB`.
+- `Read File` opened the viewer and displayed both slides and all definitions.
+- `Generate Quiz` again showed the notice.
+
+**Real PDF upload**
+- Generated a valid 1-page PDF with 4 definitions and uploaded it.
+- Result: `biology_upload`, `1 Pages/Slides`, `1 KB`.
+- `Read File` showed `Page 1`, `1 of 1`, and the PDF canvas rendered.
+- PDF parse also succeeded with CDP network emulation set to offline.
+
+**External network**
+- On plain page load, Edge requested:
+  - `https://fonts.googleapis.com/css2?...Outfit...Plus+Jakarta+Sans...`
+  - `https://fonts.gstatic.com/s/outfit/v15/...woff2`
+- This contradicts “100% offline” as a strict claim, although font fallback does not break core functionality.
+
+### 4.5 Node harness results
+
+The actual bundled functions were extracted to `%TEMP%\opencode\quizlogic.js` and tested with Node:
+
+```text
+is_a defs=2 sentences=5 concepts=0 generated=0
+refers defs=1 sentences=3 concepts=1 generated=0
+colon defs=4 sentences=1 concepts=0 generated=0
+
+mixed/random/multiple_choice/true_false/identification/
+fill_in_blank/essay/math_solving/programming => all 0
+
+Without auditSourceGrounding:
+generated=6
+types=fill_in_blank,identification,true_false
+```
+
+The no-audit output confirmed the answer-leak and grammar defects shown above.
+
+### 4.6 Test coverage / limitations
+
+No `test`, `lint`, or `typecheck` script; no test/spec files, coverage config, or CI. pytest is N/A (no Python). Bundle line references are physical lines in a 46-line file. Upload tests used minimal synthetic files, not real lecture decks. The packaged exe was not visually validated; the broken source path was audited. `npm audit` includes build-time findings and does not prove runtime exploitability.
+
+---
+## Phase 5 — Prioritized Action Plan
+
+> **No implementation has started. This is the approval gate.** Estimates are rough and assume the current minified bundle is patched in place; recovering readable source would change estimates.
+
+### P0 — Must fix before calling this usable
+
+| ID | Fix | Files | Effort | Validation |
+|---|---|---|---|---|
+| P0-1 | Restore root Electron entry points and packaging: move/copy `electron/MyApp/main.js`, `launch.js`, `preload.js` to `electron/`; fix icon path to a packaged asset; remove stale nested copy from build; align versions | `package.json`, `electron/*`, build config | 0.5–1 day | `npm run electron:dev`; `npm run build:exe`; launch exe; verify window icon |
+| P0-2 | Replace exact-substring grounding with term/definition token-overlap grounding; allow paraphrased questions; ensure typical documents produce a non-zero quiz | `studyhelper-bundle.js:27,37` | 1–2 days | Unit fixtures: 3 document styles each produce ≥10 valid questions; no 0-result notice |
+| P0-3 | Reject empty/whitespace answers; require exact/fuzzy matches only for sufficiently long answers; fix output matching; add tests | `studyhelper-bundle.js:30`; quiz Enter handler `:38` | 0.5 day | Empty cannot submit; `cat`/`bat` wrong; `Nucleus` exact accepted |
+| P0-4 | Fix definition extraction and builders: no answer in prompt; grammatically valid T/F; no self-revealing fill-ins; ensure each generated question is answerable | `studyhelper-bundle.js:18,19,22,26` | 1 day | Golden-output tests for all question types; manual review of 20 questions |
+
+### P1 — High-value correctness/security
+
+| ID | Fix | Files | Effort | Validation |
+|---|---|---|---|---|
+| P1-1 | Quiz integrity: honor `quizType`; compute real percentage; persist actual type; reconcile 50 vs 30; add quiz-history read/UI or remove the claim | `studyhelper-bundle.js:37-38`; DB read | 1–2 days | E2E: choose type, answer wrong, see correct %; history reloads |
+| P1-2 | Data integrity/storage: stop swallowing DB errors; strip base64 after parse or store Blobs; add file-size/quota limits; delete associated quizzes; add duplicate detection | `studyhelper-bundle.js:30,39,42` | 1–2 days | Failure injection shows error; delete removes quizzes; quota handled |
+| P1-3 | Security/offline: remove `webSecurity:false`; add CSP; bundle fonts/PDF worker locally; add `will-navigate` guard; restrict external schemes | `electron/MyApp/main.js`, `index.html`, CSS, bundle | 1 day | No external requests; app works offline; CSP blocks unexpected origins |
+| P1-4 | PDF viewer performance: lazy/virtual page rendering; cache rendered pages; destroy old PDF documents; avoid full re-render on zoom | `studyhelper-bundle.js:15` | 1–2 days | 100-page PDF opens without freeze; zoom action <200 ms |
+| P1-5 | Add test/quality gates: Vitest or equivalent for quiz logic; Playwright for upload/viewer/quiz; lint/typecheck scripts; CI | `package.json`, new `tests/` | 1–2 days | `npm test`, lint, typecheck, E2E all pass |
+
+### P2 — Maintainability and polish
+
+| ID | Fix | Files | Effort | Validation |
+|---|---|---|---|---|
+| P2-1 | Recover readable React source or modularize the bundle into components/services | `src/` | 3–5 days | Source builds; behavior parity tests |
+| P2-2 | Fix docs/UI encoding: README mojibake, stale claims, MyApp artifact, UI `ΓÇó` strings; add ARIA labels | `README.md`, `electron/MyApp/index.html`, bundle | 0.5–1 day | No mojibake; docs match commands |
+| P2-3 | Dependency/toolchain cleanup: remove unused `jimp`/`png-to-ico`/`rcedit` if unused; address `npm audit`; fix Vite CJS warning; split chunks | `package.json`, `vite.config.js` | 0.5–1 day | Audit clean/policy-approved; build warnings reduced |
+| P2-4 | UX improvements: persist theme; content search; duplicate warning; error boundary; first-image-only PPTX fix | bundle/App/Library/Viewer | 1–2 days | Manual UX checklist; reload preserves theme; content search works |
+
+**Recommended order:** P0-1 → P0-2 → P0-3 → P0-4 → P1-1 → P1-2 → P1-3 → P1-4 → P1-5 → P2 items.
+
+**Approval required:** Select one item (or a small batch) to implement first. No source changes should be made until that selection is confirmed.
+
+---
+
+## Appendix — Evidence Artifacts
+
+Temporary harnesses: `%TEMP%\opencode\quizlogic.js`, `test_logic.js`, `debug_variants.js`, `debug_noaudit.js`, `cdp_upload.js`, `cdp_viewer.js`, `cdp_pdf.js`, `cdp_pdf_offline.js`, `cdp_net.js`.
+
+Minified bundle line numbers are physical lines; the file has only 46 lines.
+
+| Symbol / area | Location |
+|---|---|
+| Schema validation, definitions, builders | `src/vendor/studyhelper-bundle.js:17-27` |
+| DB helpers, answer matching, save/delete | `:30` |
+| Grounding, `QuizContainer`, 30 cap, 100% | `:37-38` |
+| PDF parser/worker, PPTX parser | `:39`, `:42` |
+| App/Library/PDF viewer | `:45`, `:8`, `:15` |
+| Google Fonts import | `src/vendor/studyhelper.css:1` |
+| Electron main / `webSecurity:false` / icon path | `electron/MyApp/main.js:46`, `:7` |
+| Root entry/dev scripts | `package.json:6,12` |
+
+**End of report.** STOP: awaiting user selection for the first implementation item.
