@@ -542,5 +542,6 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 |---|---|---|---|
 | 2026-10-21 | Baseline | Done | `git init`; baseline commit `f979f0c` |
 | 2026-10-21 | Task 0 | Done | Vitest 5 + RTL + fake-indexeddb; 5 entry tests pass; `npm run build` passes; `electron:dev` smoke launched main/renderer against `localhost:5173` |
+| 2026-10-21 | Task 1 | Done | `src/lib` IDs, Blob/data URL helpers, formatters; 36 lib tests pass (41 total); `npm run build` passes |
 
 **End of report.** Rewrite in progress; see the progress log above.
