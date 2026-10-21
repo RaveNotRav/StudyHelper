@@ -551,6 +551,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 3b | Done | `files.js` Blob save/get/delete with metadata + MIME fallback; legacy data URL and raw-base64 fallback; malformed legacy data logs and returns null; 8 file tests pass (80 total); `npm run build` passes |
 | 2026-10-21 | Task 3c | Done | `documents.js` CRUD + `DbError`; list/get strip Blobs and large legacy base64; title update rejects missing ids; cascade delete in one transaction with forced-error rollback test; 5 document tests pass (85 total); `npm run build` passes |
 | 2026-10-21 | Task 3d | Done | `quizzes.js` save/get/list/deleteByDoc; real score/maxScore/percentage + actual mode; docId/createdDate indexes with newest-first limit; missing document and forced read/write failures reject with `DbError`; 7 quiz tests pass (92 total); `npm run build` passes |
+| 2026-10-21 | Task 4 | Done | Sentence/definition extraction handles bullets, is/are/refers to/is defined as/colon forms, and filters author/slide/date/thank-you/question metadata; 4 lecture fixtures including the 8-sentence PPTX regression; yields 12 biology, 12 CS, 7 slide, and 8 PPTX facts; deterministic; 25 extraction tests pass (117 total); `npm run build` passes |
 
 ### DB layer summary
 
@@ -559,6 +560,6 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - `quizzes` (`keyPath: id`): saved results with real score, maxScore, calculated percentage, and actual mode; `docId` and `createdDate` indexes support filtering and newest-first listing.
 - Migration: v2 -> v3 is non-destructive. Inline files are copied into `files`, original base64 is retained, `hasFile` is set, malformed files are logged and skipped, and reopening does not duplicate records.
 - Cascade and errors: document deletion removes the document, source file, and all matching quizzes in one transaction with rollback on failure; DB APIs reject with `DbError`.
-- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, and Tasks 4-10 (extraction, builders, validation, engine, parsers, components, final swap).
+- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, and Tasks 5-10 (builders, validation, engine, parsers, components, final swap).
 
 **End of report.** Rewrite in progress; see the progress log above.

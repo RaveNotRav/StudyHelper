@@ -1,0 +1,16 @@
+Introduction to Programming
+Instructor: Prof. Lin Chen
+Lecture 6 - March 4, 2026
+
+A variable is a named storage location in memory.
+A function is a reusable block of code that performs a specific task.
+An algorithm is a finite sequence of steps that solves a problem.
+A list is an ordered collection of values that can be changed.
+A dictionary is a collection of key-value pairs.
+Recursion refers to a function calling itself to solve a smaller instance of a problem.
+A loop is a control structure that repeats a block of code.
+A class is a blueprint for creating objects with shared behavior.
+An object is defined as an instance of a class that stores data and methods.
+The time complexity of an algorithm: the amount of time it takes to run as input size grows.
+Version control is a system that tracks changes to files over time.
+A compiler is a program that translates source code into machine code.
