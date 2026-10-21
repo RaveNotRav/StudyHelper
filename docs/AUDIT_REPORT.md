@@ -561,6 +561,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 6 verify | Done | Focused rejection coverage added for casing/plural answer leaks, fabricated source terms, missing MCQ answers, and mismatched matching `pairId`; matching answer options now reject a valid-but-wrong item id via `option_pair_mismatch`; 22 validation tests and 183 total tests pass; `npm run build` passes. |
 | 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions; 11 engine tests pass (185 total); `npm run build` passes. |
 | 2026-10-21 | Task 7.5 | Done | Selection now limits each source fact to one selected question by default and permits a second use only after a full first-use pass leaves a shortfall; text reveal checks block a used fact from appearing as `term + definition` in another prompt/statement, including true-statement/fill/identification conflicts; cross-question leakage regression covers 10 seeds; 185 total tests pass; `npm run build` passes. |
+| 2026-10-21 | Task 8 | Done | `src/parsers` adds `parsePdf`, `parsePptx`, and `parseFile`; PDF uses pdfjs-dist with a Vite-bundled local worker and no CDN; PPTX uses JSZip, numeric slide order, title topics, full text, and every slide relationship image as a Blob; clear `ParserError` codes cover unsupported, encrypted, corrupt, and slide-less files; programmatic fixtures exercise both formats and parse-to-quiz integration; 10 parser tests and 195 total tests pass; `npm run build` passes. |
 
 ### Task 5.5 reference-quality decisions
 
@@ -610,6 +611,20 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - This blocks true-statement/fill-in-blank and true-statement/identification conflicts for the same fact. False-sibling true/false statements do not block a definition question because they do not present the correct term/definition pair.
 - Topic balancing and deterministic seeded ordering remain in effect after fact filtering.
 - Evidence: the 8-sentence fixture at count 10 produces no cross-question fact reveal across seeds 0-9; each fact is used once at count 20 and at most twice at count 35 on the combined fixture; 11 engine tests; 185 total tests; `npm run build` passes.
+
+### Task 8 parser decisions
+
+- Public API: `parsePdf(blob)`, `parsePptx(blob)`, and `parseFile(file)`, with `ParserError` and stable error codes.
+- Both parsers return the original `blob`, `parsedText`, `pageCount`, and `slides`. PDFs return an empty `slides` array and keep page text in document order.
+- PDF loading uses the legacy pdfjs build under Node and the browser build in the renderer. The worker is imported through Vite as a local `?url` asset, so no CDN or network fetch is required.
+- PDF text extraction joins page text with blank lines, preserves line boundaries when pdfjs reports them, and returns the real page count.
+- PPTX loading uses JSZip. Slide XML files are sorted by numeric slide number, paragraph text is extracted in order, and the first short non-sentence line becomes the slide title/topic. `parsedText` uses `Slide N: title` lines recognized by the topic extractor.
+- All image relationships for each slide become `slide.images` Blobs with the correct MIME type. Multiple images per slide are retained; no base64 data URLs are stored in parser output.
+- Error mapping distinguishes unsupported extensions (`.ppt`, `.docx`), encrypted/OLE PowerPoint containers, damaged PDF/PPTX data, and presentations with no slides. Messages are user-facing.
+- Programmatic fixtures cover multi-page PDF text and two-slide PPTX text, multiple images, title topics, dispatcher behavior, corrupt files, encrypted containers, and parse-to-`generateQuiz` integration.
+- `tests/fixtures/real/` is gitignored. No real PDF/PPTX files were present in this workspace, so the optional real-fixture print-10 review was not run.
+- Known limitations: scanned/image-only PDFs require OCR and return little or no text; PPTX slide titles use a first-line heuristic rather than layout metadata; only images referenced by slide relationships are returned.
+- Evidence: 10 parser tests; 195 total tests; `npm run build` passes; an isolated parser library build emitted the local PDF worker asset successfully.
 
 
 ### Part B - Local AI Hybrid Roadmap (Plan Only)
@@ -839,6 +854,6 @@ All AI output is one JSON object, constrained by JSON Schema and capped in size.
 - `quizzes` (`keyPath: id`): saved results with real score, maxScore, calculated percentage, and actual mode; `docId` and `createdDate` indexes support filtering and newest-first listing.
 - Migration: v2 -> v3 is non-destructive. Inline files are copied into `files`, original base64 is retained, `hasFile` is set, malformed files are logged and skipped, and reopening does not duplicate records.
 - Cascade and errors: document deletion removes the document, source file, and all matching quizzes in one transaction with rollback on failure; DB APIs reject with `DbError`.
-- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 8-10 (parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
+- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 9-10 (components, final swap), and approval/implementation of the Part B local AI roadmap.
 
 **End of report.** Rewrite in progress; see the progress log above.

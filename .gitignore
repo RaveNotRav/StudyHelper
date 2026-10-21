@@ -20,3 +20,4 @@ Thumbs.db
 
 # School reference material (not committed)
 tests/fixtures/reference/
+tests/fixtures/real/

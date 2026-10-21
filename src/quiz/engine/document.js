@@ -34,6 +34,7 @@ function slidesText(slides) {
     }
 
     parts.push(textValue(slide.title));
+    parts.push(textValue(slide.text));
     parts.push(textValue(slide.content));
     if (Array.isArray(slide.lines)) {
       parts.push(...slide.lines.map(textValue));
