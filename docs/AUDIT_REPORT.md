@@ -558,6 +558,8 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 5.5 | Done | Reference-quality upgrade: topic-aware grouping/balancing; definition/purpose/NOT multiple-choice with grammatical-parallel choice filtering; true/sibling/attribute/negation true-false; source-sentence cloze; natural identification prompts with accepted singular/plural/acronym answers; 5 matching items + 3-4 same-topic distractors; enumeration only from explicit type/level/step lists, with order-insensitive partial credit; accepted-answer and composite scoring (including the interview regression); builder utilities split into modules under 500 lines; 151 tests pass; `npm run build` passes |
 | 2026-10-21 | Part B plan | Done | Added local AI hybrid roadmap to this report: runtime, four-channel IPC, model registry/hardware, module layout, question envelope, prompts, grounding/validation/repair, fallback/cancel/timeouts, security, tests, and B1-B8 checkpoints. No AI code, dependency, model, or UI added. |
 | 2026-10-21 | Task 6 | Done | `src/quiz/validation` schema checks for all six types, exact normalized source grounding, answer support, phrase-boundary leak detection, and Jaccard near-duplicate removal with first-item retention; `validateQuestions` rejects invalid items then dedupes with original indexes; 245 generated questions across 4 fixtures x 10 seeds pass with 0 invalid; 22 validation tests pass (173 total); `npm run build` passes. |
+| 2026-10-21 | Task 6 verify | Done | Focused rejection coverage added for casing/plural answer leaks, fabricated source terms, missing MCQ answers, and mismatched matching `pairId`; matching answer options now reject a valid-but-wrong item id via `option_pair_mismatch`; 22 validation tests and 182 total tests pass; `npm run build` passes. |
+| 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions with 4 MCQ, 3 T/F, 1 matching, 1 fill, and 1 identification; 9 engine tests pass (182 total); `npm run build` passes. |
 
 ### Task 5.5 reference-quality decisions
 
@@ -577,13 +579,26 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 
 - Public API: `validateSchema`, `validateGrounding`, `validateLeaks`, `validateQuestion`, `validateQuestions`, `findNearDuplicates`, `removeNearDuplicates`.
 - `validateQuestion(question, { sourceText })` combines schema, leak, and grounding checks. A non-empty `sourceText` is required for grounding.
-- Schema checks are type-specific: four unique MCQ choices with one correct index and matching answer; boolean true/false with `prompt === statement`; exactly one fill blank plus accepted answers; identification accepted answers; enumeration answers/items one-to-one with `partialCredit`; matchmaking item/pair/option integrity and 3-4 distractors.
+- Schema checks are type-specific: four unique MCQ choices with one correct index and matching answer; boolean true/false with `prompt === statement`; exactly one fill blank plus accepted answers; identification accepted answers; enumeration answers/items one-to-one with `partialCredit`; matchmaking item/pair/option integrity and 3-4 distractors. Matching answer options must point to the item with the same term, so a valid-but-wrong `pairId` is rejected.
 - Grounding normalizes case, Unicode quotes/dashes, and whitespace, then requires source anchors (`quote`, `term`, `definition`, `statement`) to appear in the source. Answers must appear in the source; when `source.quote` exists, answers must also appear in that quote.
 - Leak detection uses word-boundary phrase matching, so `Cell` does not match `cellular` or `cells` accidentally. It checks prompts, blanks, matching descriptions, and that exactly one choice matches the answer.
 - Near-duplicate removal uses prompt/answer/content token Jaccard similarity, exact normalized prompt/answer keys, matchmaking item overlap, and strips generic `choose/select ... answer` boilerplate. The first occurrence is kept.
 - `validateQuestions` validates first, rejects invalid items, then dedupes accepted items. Rejections include the original index, reason (`invalid` or `duplicate`), error code, and `duplicateOf` for duplicates. `dedupe: false` returns all schema/grounding/leak-valid questions.
-- Validation is not yet wired into the engine; Task 7 will pass parsed document text and consume the filtered list.
-- Evidence: 245 generated questions across 4 fixtures x 10 seeds accepted with 0 invalid; 22 validation tests; 173 total tests; `npm run build` passes.
+- The Task 7 engine passes parsed document text into `validateQuestions` and consumes only the filtered, deduplicated lists.
+- Evidence: 245 generated questions across 4 fixtures x 10 seeds accepted with 0 invalid; 22 validation tests; rejection checks cover casing/plural leaks, fabricated terms, missing MCQ answers, and mismatched matching `pairId`; 182 total tests; `npm run build` passes.
+
+### Task 7 engine decisions
+
+- Public API: `generateQuiz(document, { mode, count, seed })`. Defaults are `mode: 'mixed'`, `count: 50`, and `seed: 1`.
+- Inputs may be raw text, a stored document record with `parsedText`, or a slide record; slide `title`, `content`, and `lines` are the fallback source.
+- Modes: `mixed`, `multiple_choice`, `true_false`, `fill_in_blank`, `identification`, `matchmaking`, and `enumeration`. Common aliases such as `mcq`, `tf`, `fill`, `matching`, and `all` are accepted.
+- Candidate generation rotates across document topics, uses per-attempt deterministic seeds, performs a cheap exact-content pre-dedupe, then runs the shared `validateQuestions` schema/grounding/leak/near-duplicate pipeline.
+- Mixed composition targets roughly 8% identification, 10% fill-in-blank, 1-2 matching questions, one enumeration only when the source explicitly lists items, and splits the remainder between multiple-choice and true/false. Validated MCQ/TF candidates backfill deficits from unavailable optional types.
+- Matching and enumeration are never forced when the source cannot support them. Single-type modes only return their requested type.
+- Selection keeps topic counts level across the final set, then applies a deterministic seeded shuffle. The same document, mode, count, and seed always produce the same quiz and IDs.
+- Shortfalls return fewer questions and a clear message; no low-quality or invented questions are padded. Empty text, unknown modes, invalid counts, and unusable content also return explicit messages with an empty list.
+- The 8-sentence PPTX regression yields 10/10 valid questions from 4 MCQ, 3 true/false, 1 matching, 1 fill-in-blank, and 1 identification.
+- Evidence: 50-question default and 35-question request both return exactly the requested count for the biology fixture; 9 engine tests; 182 total tests; `npm run build` passes.
 
 
 ### Part B - Local AI Hybrid Roadmap (Plan Only)
