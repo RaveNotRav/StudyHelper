@@ -173,6 +173,19 @@ describe('validation schema', () => {
       expect.arrayContaining([expect.objectContaining({ code: 'answer_index_mismatch' })]),
     );
 
+    const missingAnswer = { ...base, answer: 'An answer that is not a choice' };
+    expect(validateSchema(missingAnswer).errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'answer_choice_mismatch' })]),
+    );
+
+    const noAnswer = { ...base, answer: '', correctIndex: -1 };
+    expect(validateSchema(noAnswer).errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'missing_answer', field: 'answer' }),
+        expect.objectContaining({ code: 'invalid_correct_index', field: 'correctIndex' }),
+      ]),
+    );
+
     expect(validateSchema({ ...base, choices: ['one', 'two', 'three'] }).valid).toBe(false);
   });
 
@@ -223,6 +236,23 @@ describe('validation schema', () => {
         expect.objectContaining({ code: 'duplicate_option' }),
       ]),
     );
+
+    const firstItem = base.items[0];
+    const secondItem = base.items[1];
+    const mismatchedPair = {
+      ...base,
+      termOptions: base.termOptions.map((option) =>
+        !option.isDistractor && option.pairId === firstItem.id
+          ? { ...option, pairId: secondItem.id }
+          : option,
+      ),
+    };
+    expect(validateSchema(mismatchedPair).errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'option_pair_mismatch' }),
+        expect.objectContaining({ code: 'missing_pair_option' }),
+      ]),
+    );
   });
 });
 
@@ -265,6 +295,16 @@ describe('source grounding', () => {
     };
     expect(validateGrounding(fabricated, FIXTURES.cs).errors).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'not_grounded' })]),
+    );
+
+    const fabricatedTerm = {
+      ...question,
+      source: { ...question.source, term: 'Imaginary Term' },
+    };
+    expect(validateGrounding(fabricatedTerm, FIXTURES.cs).errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'not_grounded', field: 'source.term' }),
+      ]),
     );
 
     const wrongAnswer = {
@@ -337,6 +377,26 @@ describe('answer-leak detection', () => {
       prompt: `_____ refers to ${question.answer}.`,
     };
     expect(validateLeaks(leaked).errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'answer_leak', field: 'prompt' })]),
+    );
+
+    const differentCase = {
+      ...question,
+      prompt: `_____ refers to ${question.answer.toUpperCase()}.`,
+    };
+    expect(validateLeaks(differentCase).errors).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: 'answer_leak', field: 'prompt' })]),
+    );
+
+    const plural = question.acceptedAnswers.find(
+      (candidate) =>
+        candidate.toLowerCase() !== question.answer.toLowerCase() &&
+        candidate.toLowerCase().endsWith('s'),
+    );
+    expect(plural).toBeTruthy();
+    expect(
+      validateLeaks({ ...question, prompt: `_____ is another name for ${plural}.` }).errors,
+    ).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 'answer_leak', field: 'prompt' })]),
     );
   });

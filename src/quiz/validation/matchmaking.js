@@ -52,7 +52,7 @@ export function validateMatchmaking(question, errors) {
   });
 
   validatePairs(question, items, itemIds, errors);
-  validateOptions(question, itemIds, errors);
+  validateOptions(question, itemIds, items, errors);
 }
 
 /**
@@ -113,15 +113,19 @@ function validatePairs(question, items, itemIds, errors) {
 /**
  * @param {object} question
  * @param {Set<unknown>} itemIds
+ * @param {Array<object>} items
  * @param {Array<object>} errors
  */
-function validateOptions(question, itemIds, errors) {
+function validateOptions(question, itemIds, items, errors) {
   const options = question.termOptions;
   if (!Array.isArray(options)) {
     errors.push(validationError('invalid_options', 'termOptions', 'termOptions must be an array.'));
     return;
   }
 
+  const itemById = new Map(
+    items.filter((item) => isRecord(item) && item.id).map((item) => [item.id, item]),
+  );
   const optionIds = new Set();
   const optionTerms = new Set();
   const matchedPairIds = new Set();
@@ -182,6 +186,16 @@ function validateOptions(question, itemIds, errors) {
       );
     } else {
       matchedPairIds.add(option.pairId);
+      const item = itemById.get(option.pairId);
+      if (item && normalizeText(option.term) !== normalizeText(item.answer)) {
+        errors.push(
+          validationError(
+            'option_pair_mismatch',
+            `termOptions[${index}].pairId`,
+            'An answer option must point to the item with the same term.',
+          ),
+        );
+      }
     }
   });
 
