@@ -52,30 +52,52 @@ export function legacyFileToBlob(value, fileType) {
 
 /**
  * Convert one v2 document record into v3 metadata plus an optional file record.
+ * The original inline file data is intentionally retained until an explicit
+ * cleanup step, so the migration itself never destroys source data.
  *
  * @param {object} doc
- * @returns {{ documentRecord: object, fileRecord: object | null }}
+ * @returns {{ documentRecord: object, fileRecord: object | null, error: Error | null }}
  */
 export function migrateDocument(doc) {
   if (!doc || typeof doc !== 'object') {
-    return { documentRecord: doc, fileRecord: null };
+    return { documentRecord: doc, fileRecord: null, error: null };
+  }
+
+  if (typeof doc.hasFile === 'boolean') {
+    return { documentRecord: doc, fileRecord: null, error: null };
   }
 
   const inlineFile = doc.fileDataBase64 || doc.fileData;
   if (!inlineFile) {
-    return { documentRecord: doc, fileRecord: null };
+    return {
+      documentRecord: { ...doc, hasFile: false },
+      fileRecord: null,
+      error: null,
+    };
   }
 
   if (!doc.id) {
-    throw new Error('Cannot migrate document file data without a document id');
+    return {
+      documentRecord: { ...doc, hasFile: false },
+      fileRecord: null,
+      error: new Error('Cannot migrate document file data without a document id'),
+    };
   }
 
-  const blob = legacyFileToBlob(inlineFile, doc.fileType);
-  if (!blob) {
-    throw new Error(`Cannot decode legacy file data for document ${doc.id}`);
+  let blob;
+  try {
+    blob = legacyFileToBlob(inlineFile, doc.fileType);
+    if (!blob) {
+      throw new Error(`Cannot decode legacy file data for document ${doc.id}`);
+    }
+  } catch (error) {
+    return {
+      documentRecord: { ...doc, hasFile: false },
+      fileRecord: null,
+      error: error instanceof Error ? error : new Error(String(error)),
+    };
   }
 
-  const { fileDataBase64, fileData, buffer, arrayBuffer, ...documentRecord } = doc;
   const fileRecord = {
     docId: doc.id,
     blob,
@@ -86,12 +108,17 @@ export function migrateDocument(doc) {
     createdDate: doc.uploadDate || new Date().toISOString(),
   };
 
-  return { documentRecord, fileRecord };
+  return {
+    documentRecord: { ...doc, hasFile: true },
+    fileRecord,
+    error: null,
+  };
 }
 
 /**
  * Move legacy inline file data into the files store for every v2 document.
- * Runs inside the version-change transaction, so a failure rolls back the upgrade.
+ * Runs inside the version-change transaction, so database failures roll back.
+ * Malformed files are logged and skipped without aborting the whole upgrade.
  *
  * @param {IDBTransaction} transaction
  * @returns {void}
@@ -111,12 +138,13 @@ export function migrateLegacyDocuments(transaction) {
       return;
     }
 
-    let migration;
-    try {
-      migration = migrateDocument(cursor.value);
-    } catch (error) {
-      transaction.abort();
-      return;
+    const migration = migrateDocument(cursor.value);
+
+    if (migration.error) {
+      console.error(
+        `Failed to migrate legacy file data for document ${cursor.value?.id ?? '(unknown)'}:`,
+        migration.error,
+      );
     }
 
     if (migration.fileRecord) {

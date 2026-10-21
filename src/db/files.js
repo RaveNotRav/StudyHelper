@@ -55,7 +55,14 @@ export async function getFile(docId) {
   const doc = await requestToPromise(
     db.transaction('documents', 'readonly').objectStore('documents').get(docId),
   );
-  const legacyBlob = legacyFileToBlob(doc?.fileDataBase64 || doc?.fileData, doc?.fileType);
+
+  let legacyBlob;
+  try {
+    legacyBlob = legacyFileToBlob(doc?.fileDataBase64 || doc?.fileData, doc?.fileType);
+  } catch (error) {
+    console.error(`Failed to read legacy file data for document ${docId}:`, error);
+    return null;
+  }
 
   if (!legacyBlob) {
     return null;
