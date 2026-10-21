@@ -508,7 +508,10 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 0 | Tooling + Electron entry | Vitest/RTL/fake-indexeddb setup; root `electron/main.js`, `preload.js`, `launch.js`; scripts; static entry test |
 | 1 | `src/lib` | IDs, Blob/dataURL helpers, formatters |
 | 2 | `src/quiz/scoring` | Empty-answer rejection, exact/fuzzy rules, real percentages |
-| 3 | `src/db` | DB v3 (`documents`, `files`, `quizzes`), Blob storage, cascade delete, error propagation, quiz history reads |
+| 3a | `src/db/schema.js` + migration | DB v3 stores (`documents`, `files`, `quizzes`); v2 -> v3 moves inline base64 to Blob files; legacy `getFile()` read path |
+| 3b | `src/db/files.js` | Blob save/read/delete store + legacy base64 fallback |
+| 3c | `src/db/documents.js` | CRUD, `listDocuments` excludes blobs, atomic cascade delete |
+| 3d | `src/db/quizzes.js` + `errors.js` | Save/list/get/deleteByDoc; all failures reject with `DbError` |
 | 4 | `src/quiz/extraction` | Sentences, definitions, educational/metadata filters |
 | 5 | `src/quiz/builders` | `multipleChoice`, `trueFalse`, `fillBlank`, `identification`, `matchmaking` only |
 | 6 | `src/quiz/validation` | Schema checks, source grounding, answer-leak detection |
@@ -544,5 +547,6 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 0 | Done | Vitest 5 + RTL + fake-indexeddb; 5 entry tests pass; `npm run build` passes; `electron:dev` smoke launched main/renderer against `localhost:5173` |
 | 2026-10-21 | Task 1 | Done | `src/lib` IDs, Blob/data URL helpers, formatters; 36 lib tests pass (41 total); `npm run build` passes |
 | 2026-10-21 | Task 2 | Done | `src/quiz/scoring` exact/close/wrong matching, empty-answer rejection, safe percentages; 25 scoring tests pass (66 total); `npm run build` passes |
+| 2026-10-21 | Task 3a | Done | DB v3 schema + v2 -> v3 migration; real-shaped v2 docs/quizzes preserved; legacy base64 moved to Blob files; `getFile()` reopens PDF bytes; 2 migration tests pass (68 total); `npm run build` passes |
 
 **End of report.** Rewrite in progress; see the progress log above.
