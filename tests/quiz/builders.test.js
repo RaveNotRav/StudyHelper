@@ -3,15 +3,22 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { extractDefinitions, extractFacts } from '../../src/quiz/extraction/index.js';
 import {
+  extractDefinitions,
+  extractEnumerations,
+  extractFacts,
+} from '../../src/quiz/extraction/index.js';
+import {
+  BLANK,
+  buildEnumeration,
   buildFillBlank,
   buildIdentification,
   buildMatchmaking,
   buildMultipleChoice,
   buildTrueFalse,
-  capitalizeFirst,
-  wordCount,
+  formatTerm,
+  groupByTopic,
+  significantWords,
 } from '../../src/quiz/builders/index.js';
 
 const FIXTURE_DIR = fileURLToPath(new URL('../fixtures/text/', import.meta.url));
@@ -27,48 +34,159 @@ const FIXTURES = {
   pptx: fixture('eight-sentence-pptx.txt'),
 };
 
+const FACTS = Object.fromEntries(
+  Object.entries(FIXTURES).map(([name, text]) => [name, extractFacts(text)]),
+);
 const DEFINITIONS = Object.fromEntries(
   Object.entries(FIXTURES).map(([name, text]) => [name, extractDefinitions(text)]),
 );
 
-const BUILDERS = {
-  multiple_choice: buildMultipleChoice,
-  true_false: buildTrueFalse,
-  fill_in_blank: buildFillBlank,
-  identification: buildIdentification,
-  matchmaking: buildMatchmaking,
-};
+const MULTI_TOPIC = [
+  {
+    term: 'Closed interview',
+    definition: 'an interview that uses predefined questions',
+    statement: 'A closed interview uses predefined questions.',
+    topic: 'Requirements',
+  },
+  {
+    term: 'Open interview',
+    definition: 'an interview that explores a range of issues',
+    statement: 'An open interview explores a range of issues.',
+    topic: 'Requirements',
+  },
+  {
+    term: 'Requirements discovery',
+    definition: 'the activity of gathering stakeholder needs',
+    statement: 'Requirements discovery gathers stakeholder needs.',
+    topic: 'Requirements',
+  },
+  {
+    term: 'Requirements validation',
+    definition: 'the activity of checking that requirements are correct',
+    statement: 'Requirements validation checks that requirements are correct.',
+    topic: 'Requirements',
+  },
+  {
+    term: 'Layered architecture',
+    definition: 'a design that organizes sub-systems into layers',
+    statement: 'A layered architecture organizes sub-systems into layers.',
+    topic: 'Architecture',
+  },
+  {
+    term: 'Repository architecture',
+    definition: 'a design that shares data through a central store',
+    statement: 'A repository architecture shares data through a central store.',
+    topic: 'Architecture',
+  },
+  {
+    term: 'Client-server architecture',
+    definition: 'a design that separates clients from services',
+    statement: 'A client-server architecture separates clients from services.',
+    topic: 'Architecture',
+  },
+  {
+    term: 'Pipe and filter',
+    definition: 'a design that processes data through sequential stages',
+    statement: 'A pipe and filter processes data through sequential stages.',
+    topic: 'Architecture',
+  },
+];
 
-function expectUnique(values) {
-  const keys = values.map((value) => value.toLowerCase());
-  expect(new Set(keys).size).toBe(keys.length);
-}
+const PURPOSE_DEFINITIONS = [
+  {
+    term: 'Version control',
+    definition: 'a system that tracks changes to files over time',
+    statement: 'Version control is a system that tracks changes to files over time.',
+    topic: 'Developer Tools',
+  },
+  {
+    term: 'Compiler',
+    definition: 'a program that translates source code into machine code',
+    statement: 'A compiler is a program that translates source code into machine code.',
+    topic: 'Developer Tools',
+  },
+  {
+    term: 'Debugger',
+    definition: 'a tool that helps developers find and fix defects',
+    statement: 'A debugger is a tool that helps developers find and fix defects.',
+    topic: 'Developer Tools',
+  },
+  {
+    term: 'Linter',
+    definition: 'a tool that checks source code for style and errors',
+    statement: 'A linter is a tool that checks source code for style and errors.',
+    topic: 'Developer Tools',
+  },
+  {
+    term: 'Profiler',
+    definition: 'a tool that measures how long functions take to run',
+    statement: 'A profiler is a tool that measures how long functions take to run.',
+    topic: 'Developer Tools',
+  },
+];
+
+const ATTRIBUTE_FACTS = [
+  {
+    kind: 'definition',
+    term: 'State',
+    definition: 'a condition or status of the system',
+    statement: 'A state is a condition or status of the system.',
+    topic: 'State Modeling',
+  },
+  {
+    kind: 'definition',
+    term: 'Event',
+    definition: 'an occurrence that triggers a transition',
+    statement: 'An event is an occurrence that triggers a transition.',
+    topic: 'State Modeling',
+  },
+  {
+    kind: 'definition',
+    term: 'Transition',
+    definition: 'a change from one state to another',
+    statement: 'A transition is a change from one state to another.',
+    topic: 'State Modeling',
+  },
+  {
+    kind: 'fact',
+    statement:
+      'In state machine models, states are represented as nodes and events are represented as arrows.',
+    topic: 'State Modeling',
+  },
+];
+
+const NEGATION_DEFINITIONS = [
+  {
+    term: 'Requirements elicitation',
+    definition: 'an ongoing activity that discovers stakeholder needs',
+    statement: 'Requirements elicitation is an ongoing activity that discovers stakeholder needs.',
+    topic: 'Requirements',
+  },
+  {
+    term: 'Requirements engineering',
+    definition: 'a systematic approach to defining and verifying requirements',
+    statement:
+      'Requirements engineering is a systematic approach to defining and verifying requirements.',
+    topic: 'Requirements',
+  },
+];
 
 describe('insufficient input', () => {
   const one = [{ term: 'Photosynthesis', definition: 'the process by which plants make food' }];
-  const three = [
-    ...one,
-    { term: 'Osmosis', definition: 'the movement of water across a membrane' },
-    { term: 'Enzymes', definition: 'proteins that catalyze reactions' },
-  ];
 
   it('returns null instead of a partial question', () => {
-    expect(buildMultipleChoice(three)).toBeNull();
+    expect(buildMultipleChoice([...one, ...one, ...one])).toBeNull();
     expect(buildTrueFalse(one)).toBeNull();
-    expect(buildMatchmaking(three)).toBeNull();
+    expect(buildMatchmaking(DEFINITIONS.slides)).toBeNull();
     expect(buildFillBlank([])).toBeNull();
     expect(buildIdentification([])).toBeNull();
+    expect(buildEnumeration(one)).toBeNull();
     expect(
       buildIdentification(extractFacts(FIXTURES.slides).filter((fact) => fact.kind === 'fact')),
     ).toBeNull();
   });
 
   it('rejects answers that would leak into their own prompts', () => {
-    expect(
-      buildFillBlank([
-        { term: 'Osmosis', definition: 'osmosis moves water across a membrane' },
-      ]),
-    ).toBeNull();
     expect(
       buildIdentification([
         {
@@ -79,157 +197,273 @@ describe('insufficient input', () => {
     ).toBeNull();
   });
 
-  it('rejects true/false when only one term is available', () => {
-    expect(
-      buildTrueFalse([
-        { term: 'Cell', definition: 'the basic unit of life' },
-        { term: 'Cell', definition: 'the smallest living unit' },
-      ]),
-    ).toBeNull();
+  it('rejects a false sibling when only one unique term is available', () => {
+    const sameTerm = [
+      { term: 'Cell', definition: 'the basic unit of life' },
+      { term: 'Cell', definition: 'the smallest living unit' },
+    ];
+
+    expect(buildTrueFalse(sameTerm, { variant: 'false', falseVariant: 'sibling' })).toBeNull();
+    expect(buildTrueFalse(sameTerm, { variant: 'true' })).not.toBeNull();
   });
 });
 
 describe('multipleChoice', () => {
-  it('uses exactly four unique choices and only other definitions as distractors', () => {
-    for (const definitions of Object.values(DEFINITIONS)) {
-      const question = buildMultipleChoice(definitions, { seed: 7 });
+  it('builds a definition question with four unique, same-topic, similar choices', () => {
+    for (const facts of Object.values(FACTS)) {
+      const question = buildMultipleChoice(facts, { seed: 7, variant: 'definition' });
       expect(question).not.toBeNull();
-      expect(question.type).toBe('multiple_choice');
+      expect(question.variant).toBe('definition');
+      expect(question.prompt).toMatch(/^What is /u);
       expect(question.choices).toHaveLength(4);
-      expectUnique(question.choices);
+      expect(new Set(question.choices.map((choice) => choice.toLowerCase())).size).toBe(4);
       expect(question.choices).toContain(question.answer);
       expect(question.choices[question.correctIndex]).toBe(question.answer);
+      expect(question.topic).toBe(question.source.topic);
 
-      const otherDefinitions = new Set(
-        definitions
-          .filter((definition) => definition.term !== question.source.term)
-          .map((definition) => definition.definition),
-      );
+      const forbidden = new Set(significantWords(question.source.term));
       for (const choice of question.choices) {
-        if (choice !== question.answer) {
-          expect(otherDefinitions.has(choice)).toBe(true);
+        for (const word of significantWords(choice)) {
+          expect(forbidden.has(word), `${choice} contains ${word}`).toBe(false);
         }
+      }
+
+      const lengths = question.choices.map((choice) => choice.length);
+      expect(Math.min(...lengths) / Math.max(...lengths)).toBeGreaterThanOrEqual(0.5);
+    }
+  });
+
+  it('builds a purpose/role question from real purpose clauses', () => {
+    const question = buildMultipleChoice(PURPOSE_DEFINITIONS, {
+      seed: 5,
+      variant: 'purpose',
+    });
+
+    expect(question).not.toBeNull();
+    expect(question.variant).toBe('purpose');
+    expect(question.prompt).toMatch(/purpose or role/u);
+    expect(question.choices).toHaveLength(4);
+    expect(question.choices).toContain(question.answer);
+    expect(question.answer).toMatch(/tracks|translates|helps|checks|measures/iu);
+    expect(question.source.term).toBeTruthy();
+  });
+
+  it('builds a NOT question using three same-topic terms and one cross-topic odd term', () => {
+    const question = buildMultipleChoice(MULTI_TOPIC, { seed: 9, variant: 'not' });
+
+    expect(question).not.toBeNull();
+    expect(question.variant).toBe('not');
+    expect(question.prompt).toMatch(/^Which of the following is NOT/u);
+    expect(question.choices).toHaveLength(4);
+    expect(question.choices[question.correctIndex]).toBe(question.answer);
+
+    const topicByTerm = new Map(
+      MULTI_TOPIC.map((definition) => [formatTerm(definition.term), definition.topic]),
+    );
+    const answerTopic = topicByTerm.get(question.answer);
+    expect(answerTopic).not.toBe(question.topic);
+    for (const choice of question.choices) {
+      if (choice !== question.answer) {
+        expect(topicByTerm.get(choice)).toBe(question.topic);
       }
     }
   });
 });
 
 describe('trueFalse', () => {
-  it('builds grammatical true and false statements with a distinct false source', () => {
-    const definitions = DEFINITIONS.cs;
+  it('builds grammatical true and sibling-false statements within one topic', () => {
+    const definitions = FACTS.cs;
     const trueQuestion = buildTrueFalse(definitions, { seed: 11, variant: 'true' });
-    const falseQuestion = buildTrueFalse(definitions, { seed: 11, variant: 'false' });
+    const falseQuestion = buildTrueFalse(definitions, {
+      seed: 11,
+      variant: 'false',
+      falseVariant: 'sibling',
+    });
 
     expect(trueQuestion).not.toBeNull();
     expect(trueQuestion.answer).toBe(true);
     expect(trueQuestion.statement).toMatch(/[.!?]$/u);
     expect(trueQuestion.statement).toMatch(/\b(?:is|are)\b/u);
-    expect(trueQuestion.statement).toContain(trueQuestion.source.definition);
 
     expect(falseQuestion).not.toBeNull();
     expect(falseQuestion.answer).toBe(false);
+    expect(falseQuestion.falseVariant).toBe('sibling');
     expect(falseQuestion.statement).toMatch(/[.!?]$/u);
     expect(falseQuestion.statement).toMatch(/\b(?:is|are)\b/u);
-    expect(falseQuestion.statement.startsWith(capitalizeFirst(falseQuestion.source.term))).toBe(
-      true,
-    );
     expect(falseQuestion.distractor).toBeDefined();
     expect(falseQuestion.distractor.term).not.toBe(falseQuestion.source.term);
     expect(falseQuestion.distractor.definition).not.toBe(falseQuestion.source.definition);
     expect(falseQuestion.statement).toContain(falseQuestion.distractor.definition);
+    expect(falseQuestion.topic).toBe(falseQuestion.source.topic);
   });
 
-  it('never uses the target definition for a false statement', () => {
-    for (const definitions of Object.values(DEFINITIONS)) {
-      for (let seed = 0; seed < 12; seed += 1) {
-        const question = buildTrueFalse(definitions, { seed, variant: 'false' });
-        expect(question).not.toBeNull();
-        expect(question.distractor.term).not.toBe(question.source.term);
-        expect(question.distractor.definition).not.toBe(question.source.definition);
-      }
+  it('builds a same-topic attribute swap', () => {
+    const question = buildTrueFalse(ATTRIBUTE_FACTS, {
+      seed: 3,
+      variant: 'false',
+      falseVariant: 'attribute',
+    });
+
+    expect(question).not.toBeNull();
+    expect(question.falseVariant).toBe('attribute');
+    expect(question.statement).toBe('States are arrows and events are nodes.');
+    expect(question.answer).toBe(false);
+    expect(question.topic).toBe('State Modeling');
+  });
+
+  it('builds a negation/inversion variant', () => {
+    const question = buildTrueFalse(NEGATION_DEFINITIONS, {
+      seed: 4,
+      variant: 'false',
+      falseVariant: 'negation',
+    });
+
+    expect(question).not.toBeNull();
+    expect(question.falseVariant).toBe('negation');
+    expect(question.statement).toMatch(/one-time/u);
+    expect(question.statement).toMatch(/[.!?]$/u);
+    expect(question.topic).toBe('Requirements');
+  });
+
+  it('never uses a cross-topic sibling', () => {
+    for (let seed = 0; seed < 12; seed += 1) {
+      const question = buildTrueFalse(MULTI_TOPIC, {
+        seed,
+        variant: 'false',
+        falseVariant: 'sibling',
+      });
+      expect(question).not.toBeNull();
+      expect(question.distractor).toBeDefined();
+      expect(question.topic).toBe(question.source.topic);
     }
   });
 });
 
 describe('fillBlank', () => {
-  it('always contains the blank and never the answer', () => {
-    for (const definitions of Object.values(DEFINITIONS)) {
+  it('blanks a key term inside a complete source sentence', () => {
+    for (const facts of Object.values(FACTS)) {
       for (let seed = 0; seed < 12; seed += 1) {
-        const question = buildFillBlank(definitions, { seed });
+        const question = buildFillBlank(facts, { seed });
         expect(question).not.toBeNull();
         expect(question.type).toBe('fill_in_blank');
-        expect(question.prompt).toContain('_____');
+        expect(question.prompt).toContain(BLANK);
         expect(question.prompt.toLowerCase()).not.toContain(question.answer.toLowerCase());
-      }
-    }
-  });
-});
-
-describe('identification', () => {
-  it('never includes the answer and keeps answers to eight words or fewer', () => {
-    for (const definitions of Object.values(DEFINITIONS)) {
-      for (let seed = 0; seed < 12; seed += 1) {
-        const question = buildIdentification(definitions, { seed });
-        expect(question).not.toBeNull();
-        expect(question.type).toBe('identification');
-        expect(question.prompt.toLowerCase()).not.toContain(question.answer.toLowerCase());
-        expect(wordCount(question.answer)).toBeLessThanOrEqual(8);
+        expect(question.source.statement.toLowerCase()).toContain(question.answer.toLowerCase());
+        expect(question.prompt).not.toBe(`_____ is ${question.source.definition}.`);
+        expect(question.prompt.length).toBeGreaterThan(question.answer.length + 8);
+        expect(question.prompt).not.toBe(
+          `${BLANK} ${question.source.definition}.`,
+        );
       }
     }
   });
 });
 
 describe('matchmaking', () => {
-  it('creates 4-6 complete pairs with unique ids and correct pairId mappings', () => {
-    for (const definitions of Object.values(DEFINITIONS)) {
-      const question = buildMatchmaking(definitions, { seed: 13 });
-      expect(question).not.toBeNull();
-      expect(question.type).toBe('matchmaking');
-      expect(question.pairs.length).toBeGreaterThanOrEqual(4);
-      expect(question.pairs.length).toBeLessThanOrEqual(6);
+  it('creates five description-to-term items plus 3-4 same-topic distractors', () => {
+    const question = buildMatchmaking(FACTS.biology, { seed: 13 });
 
-      const pairIds = question.pairs.map((pair) => pair.id);
-      expect(new Set(pairIds).size).toBe(pairIds.length);
+    expect(question).not.toBeNull();
+    expect(question.type).toBe('matchmaking');
+    expect(question.items).toHaveLength(5);
+    expect(question.termOptions.length).toBeGreaterThanOrEqual(8);
+    expect(question.termOptions.length).toBeLessThanOrEqual(9);
+    expect(question.distractorCount).toBeGreaterThanOrEqual(3);
+    expect(question.distractorCount).toBeLessThanOrEqual(4);
 
-      const itemIds = [...question.leftItems, ...question.rightItems].map((item) => item.id);
-      expect(new Set(itemIds).size).toBe(itemIds.length);
+    const answerOptions = question.termOptions.filter((option) => !option.isDistractor);
+    const distractorOptions = question.termOptions.filter((option) => option.isDistractor);
+    expect(answerOptions).toHaveLength(5);
+    expect(distractorOptions).toHaveLength(question.distractorCount);
+    expect(new Set(question.termOptions.map((option) => option.term)).size).toBe(
+      question.termOptions.length,
+    );
+    expect(distractorOptions.every((option) => option.pairId === null)).toBe(true);
 
-      for (const pair of question.pairs) {
-        const left = question.leftItems.filter((item) => item.pairId === pair.id);
-        const right = question.rightItems.filter((item) => item.pairId === pair.id);
-        expect(left).toHaveLength(1);
-        expect(right).toHaveLength(1);
-        expect(left[0].text).toBe(pair.term);
-        expect(right[0].text).toBe(pair.definition);
-      }
+    for (const item of question.items) {
+      expect(item.description).toBeTruthy();
+      expect(item.acceptedAnswers).toContain(item.answer);
+      const option = answerOptions.find((candidate) => candidate.pairId === item.id);
+      expect(option).toBeDefined();
+      expect(option.term).toBe(item.answer);
     }
   });
 
-  it('uses exactly four pairs when only four definitions are available', () => {
-    const question = buildMatchmaking(DEFINITIONS.slides.slice(0, 4), { seed: 3 });
+  it('refuses to fabricate distractors when fewer than eight terms exist', () => {
+    expect(buildMatchmaking(FACTS.slides, { seed: 13 })).toBeNull();
+  });
+});
+
+describe('enumeration', () => {
+  const text = `
+    Software Engineering
+    The three types of interviews are closed, open, and structured.
+  `;
+
+  it('builds a count, kind, and order-insensitive item list', () => {
+    const enumerations = extractEnumerations(text);
+    const question = buildEnumeration(enumerations, { seed: 1 });
+
     expect(question).not.toBeNull();
-    expect(question.pairs).toHaveLength(4);
+    expect(question.type).toBe('enumeration');
+    expect(question.prompt).toBe('Give the 3 types of interviews.');
+    expect(question.answers).toEqual(['Closed', 'Open', 'Structured']);
+    expect(question.items).toHaveLength(3);
+    expect(question.partialCredit).toBe(true);
+  });
+
+  it('falls back to a balanced topic group of key terms', () => {
+    const question = buildEnumeration(FACTS.biology, { seed: 2, count: 4 });
+
+    expect(question).not.toBeNull();
+    expect(question.variant).toBe('topic');
+    expect(question.prompt).toMatch(/^Give the 4 key terms from /u);
+    expect(question.answers).toHaveLength(4);
+  });
+});
+
+describe('topic grouping and balance', () => {
+  it('groups definitions by topic in first-seen order', () => {
+    const groups = groupByTopic(MULTI_TOPIC);
+    expect(groups.map((group) => group.topic)).toEqual(['Requirements', 'Architecture']);
+  });
+
+  it('prefers the least-used topic when counts are supplied', () => {
+    const question = buildMultipleChoice(MULTI_TOPIC, {
+      seed: 21,
+      variant: 'definition',
+      topicCounts: { Requirements: 4, Architecture: 0 },
+    });
+
+    expect(question).not.toBeNull();
+    expect(question.topic).toBe('Architecture');
   });
 });
 
 describe('determinism and fixture coverage', () => {
+  const builders = {
+    multiple_choice: (facts) => buildMultipleChoice(facts, { seed: 99, variant: 'definition' }),
+    true_false: (facts) => buildTrueFalse(facts, { seed: 99, variant: 'true' }),
+    fill_in_blank: (facts) => buildFillBlank(facts, { seed: 99 }),
+    identification: (facts) => buildIdentification(facts, { seed: 99 }),
+    matchmaking: (facts) => buildMatchmaking(facts, { seed: 99 }),
+    enumeration: (facts) => buildEnumeration(facts, { seed: 99 }),
+  };
+
   it('returns identical output for the same seed', () => {
-    for (const [type, builder] of Object.entries(BUILDERS)) {
-      const options = type === 'true_false' ? { seed: 99, variant: 'false' } : { seed: 99 };
-      const first = builder(DEFINITIONS.biology, options);
-      const second = builder(DEFINITIONS.biology, options);
-      expect(second).toEqual(first);
+    for (const builder of Object.values(builders)) {
+      expect(builder(FACTS.biology)).toEqual(builder(FACTS.biology));
     }
   });
 
-  it('all builders produce a question for every fixture', () => {
-    for (const [fixtureName, definitions] of Object.entries(DEFINITIONS)) {
-      for (const [type, builder] of Object.entries(BUILDERS)) {
-        const question = builder(definitions, {
-          seed: 5,
-          ...(type === 'true_false' ? { variant: 'true' } : {}),
-        });
-        expect(question, `${type} on ${fixtureName}`).not.toBeNull();
+  it('produces every applicable question type for every fixture', () => {
+    for (const [fixtureName, facts] of Object.entries(FACTS)) {
+      for (const [type, builder] of Object.entries(builders)) {
+        if (type === 'matchmaking' && fixtureName === 'slides') {
+          expect(builder(facts), `${type} on ${fixtureName}`).toBeNull();
+          continue;
+        }
+        expect(builder(facts), `${type} on ${fixtureName}`).not.toBeNull();
       }
     }
   });

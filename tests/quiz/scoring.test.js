@@ -4,7 +4,9 @@ import {
   compareAnswers,
   getExpectedAnswer,
   calculatePercentage,
+  scoreEnumeration,
   scoreQuiz,
+  splitEnumerationResponse,
   isAnswerCorrect,
 } from '../../src/quiz/scoring/index.js';
 
@@ -168,6 +170,8 @@ describe('scoreQuiz', () => {
     expect(scoreQuiz([], [])).toEqual({
       correct: 0,
       total: 0,
+      score: 0,
+      maxScore: 0,
       percentage: 0,
       results: [],
     });
@@ -210,5 +214,93 @@ describe('getExpectedAnswer', () => {
   it('prefers answer over correctAnswer', () => {
     expect(getExpectedAnswer({ answer: 'first', correctAnswer: 'second' })).toBe('first');
     expect(getExpectedAnswer({ correctAnswer: 'second' })).toBe('second');
+  });
+});
+
+describe('accepted answers', () => {
+  it('accepts any listed full form or acronym', () => {
+    const accepted = ['Model-View-Controller (MVC)', 'MVC', 'Model View Controller'];
+
+    expect(compareAnswers(accepted, 'mvc')).toMatchObject({ correct: true });
+    expect(compareAnswers(accepted, 'Model View Controller')).toMatchObject({ correct: true });
+    expect(compareAnswers(accepted, 'model-view-controller')).toMatchObject({ correct: true });
+  });
+
+  it('accepts the reference interview answer in singular, plural, and reordered forms', () => {
+    expect(compareAnswers('Closed and Open Interview', 'Closed interviews and open interviews')).toMatchObject({
+      correct: true,
+    });
+    expect(compareAnswers('Closed and Open Interview', 'Open and Closed Interview')).toMatchObject({
+      correct: true,
+    });
+  });
+});
+
+describe('enumeration scoring', () => {
+  const question = {
+    id: 'q-enum',
+    type: 'enumeration',
+    answers: ['Closed', 'Open', 'Structured'],
+    acceptedAnswers: [
+      ['Closed', 'closed'],
+      ['Open', 'open'],
+      ['Structured', 'structured'],
+    ],
+    items: [
+      { answer: 'Closed', acceptedAnswers: ['Closed', 'closed'] },
+      { answer: 'Open', acceptedAnswers: ['Open', 'open'] },
+      { answer: 'Structured', acceptedAnswers: ['Structured', 'structured'] },
+    ],
+  };
+
+  it('splits comma, semicolon, newline, and and-separated responses', () => {
+    expect(splitEnumerationResponse('closed, open; structured')).toEqual([
+      'closed',
+      'open',
+      'structured',
+    ]);
+    expect(splitEnumerationResponse('closed and open and structured', 3)).toEqual([
+      'closed',
+      'open',
+      'structured',
+    ]);
+  });
+
+  it('awards partial credit and is order-insensitive', () => {
+    const partial = scoreEnumeration(question, 'open, closed');
+    expect(partial).toMatchObject({
+      correct: false,
+      match: 'close',
+      earned: 2 / 3,
+      matched: ['Closed', 'Open'],
+      missing: ['Structured'],
+    });
+
+    const full = scoreEnumeration(question, 'structured, closed, open');
+    expect(full).toMatchObject({
+      correct: true,
+      match: 'exact',
+      earned: 1,
+      missing: [],
+      extra: [],
+    });
+  });
+
+  it('reports partial credit through scoreQuiz', () => {
+    const result = scoreQuiz([question], ['closed, open']);
+
+    expect(result.correct).toBe(0);
+    expect(result.score).toBeCloseTo(2 / 3);
+    expect(result.maxScore).toBe(1);
+    expect(result.percentage).toBe(67);
+    expect(result.results[0]).toMatchObject({ earned: 2 / 3, correct: false, match: 'close' });
+  });
+
+  it('marks an empty enumeration response wrong', () => {
+    expect(scoreEnumeration(question, '')).toMatchObject({
+      correct: false,
+      match: 'wrong',
+      earned: 0,
+    });
   });
 });

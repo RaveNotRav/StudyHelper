@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   extractDefinitions,
+  extractEnumerations,
   extractFacts,
   isMetadataLine,
   parseDefinition,
@@ -196,5 +197,52 @@ describe('lecture fixtures', () => {
 
     expect(second).toEqual(first);
     expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+  });
+});
+
+describe('topics and enumerations', () => {
+  it('assigns each fact to the nearest section or slide title', () => {
+    const facts = extractFacts(`
+      Cell Biology
+      Photosynthesis is the process by which plants convert light energy.
+      Genetics
+      DNA is the molecule that stores genetic information.
+      Slide 2: Key Terms
+      ATP is the molecule that carries usable energy in cells.
+    `);
+
+    expect(facts.map((fact) => fact.topic)).toEqual([
+      'Cell Biology',
+      'Genetics',
+      'Key Terms',
+    ]);
+  });
+
+  it('extracts explicit types, levels, and steps with their items', () => {
+    const enumerations = extractEnumerations(`
+      Software Engineering
+      The three types of interviews are closed, open, and structured.
+      There are four levels of testing: unit, integration, system, and acceptance.
+    `);
+
+    expect(enumerations).toHaveLength(2);
+    expect(enumerations[0]).toMatchObject({
+      term: 'interviews',
+      enumerationKind: 'types',
+      items: ['closed', 'open', 'structured'],
+      topic: 'Software Engineering',
+    });
+    expect(enumerations[1]).toMatchObject({
+      term: 'testing',
+      enumerationKind: 'levels',
+      items: ['unit', 'integration', 'system', 'acceptance'],
+    });
+  });
+
+  it('does not treat an enumeration sentence as a definition', () => {
+    const text = 'The three types of interviews are closed, open, and structured.';
+
+    expect(extractDefinitions(text)).toEqual([]);
+    expect(extractEnumerations(text)).toHaveLength(1);
   });
 });

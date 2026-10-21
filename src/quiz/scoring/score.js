@@ -1,4 +1,4 @@
-import { compareAnswers, getExpectedAnswer } from './compare.js';
+import { compareAnswers, getExpectedAnswers } from './compare.js';
 
 /**
  * Calculate a whole-number percentage without producing NaN.
@@ -20,6 +20,118 @@ export function calculatePercentage(correct, total) {
 }
 
 /**
+ * @param {unknown} value
+ * @param {number} expectedCount
+ * @returns {string[]}
+ */
+export function splitEnumerationResponse(value, expectedCount = 0) {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item ?? '').trim()).filter(Boolean);
+  }
+
+  const text = String(value ?? '').trim();
+  if (!text) {
+    return [];
+  }
+
+  let parts = text
+    .split(/\r?\n|;|,/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  if (parts.length === 1 && expectedCount > 1) {
+    parts = text
+      .split(/\s+\band\b\s+/iu)
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
+
+  return parts;
+}
+
+/**
+ * @param {object} question
+ * @param {unknown} response
+ * @returns {object}
+ */
+export function scoreEnumeration(question, response) {
+  const expected = Array.isArray(question?.answers)
+    ? question.answers
+    : Array.isArray(question?.items)
+      ? question.items.map((item) => item.answer)
+      : [];
+  const acceptedByIndex = Array.isArray(question?.acceptedAnswers)
+    ? question.acceptedAnswers
+    : Array.isArray(question?.items)
+      ? question.items.map((item) => item.acceptedAnswers)
+      : [];
+  const responses = splitEnumerationResponse(response, expected.length);
+  const usedResponses = new Set();
+  const matched = [];
+
+  for (let index = 0; index < expected.length; index += 1) {
+    const accepted = Array.isArray(acceptedByIndex[index])
+      ? acceptedByIndex[index]
+      : [expected[index]];
+    const responseIndex = responses.findIndex(
+      (candidate, candidateIndex) =>
+        !usedResponses.has(candidateIndex) && compareAnswers(accepted, candidate).correct,
+    );
+
+    if (responseIndex >= 0) {
+      usedResponses.add(responseIndex);
+      matched.push(expected[index]);
+    }
+  }
+
+  const missing = expected.filter((item) => !matched.includes(item));
+  const extra = responses.filter((_item, index) => !usedResponses.has(index));
+  const earned = expected.length > 0 ? matched.length / expected.length : 0;
+
+  return {
+    questionId: question?.id ?? null,
+    index: 0,
+    response,
+    correct: expected.length > 0 && matched.length === expected.length,
+    match:
+      expected.length > 0 && matched.length === expected.length
+        ? 'exact'
+        : matched.length > 0
+          ? 'close'
+          : 'wrong',
+    distance: null,
+    expected: expected.join('; '),
+    received: responses.join('; '),
+    earned,
+    maxScore: 1,
+    matched,
+    missing,
+    extra,
+  };
+}
+
+/**
+ * @param {object} question
+ * @param {unknown} response
+ * @returns {object}
+ */
+export function scoreQuestion(question, response) {
+  if (question?.type === 'enumeration') {
+    return scoreEnumeration(question, response);
+  }
+
+  const comparison = compareAnswers(getExpectedAnswers(question), response);
+  return {
+    questionId: question?.id ?? null,
+    index: 0,
+    response,
+    ...comparison,
+    earned: comparison.correct ? 1 : 0,
+    maxScore: 1,
+  };
+}
+
+/**
  * Score every question against an aligned array or an answer map keyed by question id.
  *
  * @param {Array<object>} [questions]
@@ -27,39 +139,29 @@ export function calculatePercentage(correct, total) {
  * @returns {{
  *   correct: number,
  *   total: number,
+ *   score: number,
+ *   maxScore: number,
  *   percentage: number,
- *   results: Array<{
- *     questionId: string | null,
- *     index: number,
- *     response: unknown,
- *     correct: boolean,
- *     match: 'exact' | 'close' | 'wrong',
- *     distance: number | null,
- *     expected: string,
- *     received: string
- *   }>
+ *   results: Array<object>
  * }}
  */
 export function scoreQuiz(questions = [], answers = []) {
   const list = Array.isArray(questions) ? questions : [];
   const results = list.map((question, index) => {
     const response = Array.isArray(answers) ? answers[index] : answers?.[question?.id];
-    const comparison = compareAnswers(getExpectedAnswer(question), response);
-
-    return {
-      questionId: question?.id ?? null,
-      index,
-      response,
-      ...comparison,
-    };
+    return { ...scoreQuestion(question, response), index };
   });
 
   const correct = results.reduce((total, result) => total + (result.correct ? 1 : 0), 0);
+  const score = results.reduce((total, result) => total + result.earned, 0);
+  const maxScore = results.reduce((total, result) => total + result.maxScore, 0);
 
   return {
     correct,
     total: list.length,
-    percentage: calculatePercentage(correct, list.length),
+    score,
+    maxScore,
+    percentage: calculatePercentage(score, maxScore),
     results,
   };
 }
@@ -70,5 +172,5 @@ export function scoreQuiz(questions = [], answers = []) {
  * @returns {boolean}
  */
 export function isAnswerCorrect(question, response) {
-  return compareAnswers(getExpectedAnswer(question), response).correct;
+  return scoreQuestion(question, response).correct;
 }

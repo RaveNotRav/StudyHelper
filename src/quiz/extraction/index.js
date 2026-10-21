@@ -1,7 +1,9 @@
 import { parseDefinition } from './definitions.js';
-import { splitIntoUnits } from './text.js';
+import { extractEnumerations, parseEnumeration } from './enumerations.js';
+import { isLikelyHeading, splitIntoUnits } from './text.js';
 
 export {
+  isLikelyHeading,
   isMetadataLine,
   normalizeWhitespace,
   splitIntoUnits,
@@ -9,26 +11,7 @@ export {
   stripBullet,
 } from './text.js';
 export { parseDefinition } from './definitions.js';
-
-/**
- * @param {string} text
- * @returns {boolean}
- */
-function isLikelyHeading(text) {
-  const words = text.match(/[a-z][a-z'-]*/giu) ?? [];
-  if (words.length === 0) {
-    return true;
-  }
-  if (/[.!?]$/u.test(text)) {
-    return false;
-  }
-  if (words.length <= 4) {
-    return true;
-  }
-
-  const titleWords = words.filter((word) => /^[A-Z]/u.test(word)).length;
-  return titleWords >= Math.ceil(words.length * 0.6);
-}
+export { extractEnumerations, parseEnumeration } from './enumerations.js';
 
 /**
  * @param {{ text: string, bullet: boolean }} unit
@@ -70,7 +53,8 @@ function isUsefulFact(unit) {
  *   kind: 'definition' | 'fact',
  *   term: string | null,
  *   definition: string | null,
- *   statement: string
+ *   statement: string,
+ *   topic: string
  * }>}
  */
 export function extractFacts(text) {
@@ -78,6 +62,10 @@ export function extractFacts(text) {
   const seen = new Set();
 
   for (const unit of splitIntoUnits(text)) {
+    if (parseEnumeration(unit.text)) {
+      continue;
+    }
+
     const definition = parseDefinition(unit.text);
     const fact =
       definition ??
@@ -99,7 +87,7 @@ export function extractFacts(text) {
     }
 
     seen.add(key);
-    facts.push(fact);
+    facts.push({ ...fact, topic: unit.topic || 'General' });
   }
 
   return facts;
@@ -111,7 +99,8 @@ export function extractFacts(text) {
  *   kind: 'definition',
  *   term: string,
  *   definition: string,
- *   statement: string
+ *   statement: string,
+ *   topic: string
  * }>}
  */
 export function extractDefinitions(text) {

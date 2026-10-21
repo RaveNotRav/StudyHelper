@@ -1,20 +1,33 @@
 import { createRandom } from './random.js';
-import { makeQuestionId, normalizeDefinitions } from './shared.js';
+import {
+  answerVariants,
+  capitalizeFirst,
+  formatTerm,
+  groupByTopic,
+  makeQuestionId,
+  normalizeDefinitions,
+  pickTopicGroup,
+  purposeClause,
+  selectDistractors,
+  sharesSignificantWord,
+  similarLength,
+  termWithArticle,
+} from './shared.js';
+
+const VARIANTS = new Set(['definition', 'not', 'purpose']);
 
 /**
- * Build one multiple-choice question with exactly four unique definitions.
- *
+ * @param {object} definition
+ * @returns {boolean}
+ */
+function hasDefinitionLeak(definition) {
+  return sharesSignificantWord(definition.definition, definition.term);
+}
+
+/**
  * @param {unknown} input
- * @param {{ seed?: number | string }} [options]
- * @returns {{
- *   id: string,
- *   type: 'multiple_choice',
- *   prompt: string,
- *   choices: string[],
- *   answer: string,
- *   correctIndex: number,
- *   source: { term: string, definition: string }
- * } | null}
+ * @param {{ seed?: number | string, variant?: 'definition' | 'not' | 'purpose', topic?: string, topicCounts?: Record<string, number> }} [options]
+ * @returns {object | null}
  */
 export function buildMultipleChoice(input, options = {}) {
   const seed = options.seed ?? 0;
@@ -22,52 +35,215 @@ export function buildMultipleChoice(input, options = {}) {
   if (definitions.length < 4) {
     return null;
   }
+  if (options.variant && !VARIANTS.has(options.variant)) {
+    return null;
+  }
 
   const random = createRandom(seed);
-  const target = random.pick(definitions);
+  if (options.variant === 'not') {
+    return buildNotQuestion(definitions, { ...options, seed });
+  }
+
+  if (options.variant === 'purpose') {
+    return buildPurposeQuestion(definitions, { ...options, seed, random });
+  }
+
+  if (!options.variant && random.next() < 0.35) {
+    const purposeQuestion = buildPurposeQuestion(definitions, {
+      ...options,
+      seed,
+      random,
+    });
+    if (purposeQuestion) {
+      return purposeQuestion;
+    }
+  }
+
+  return buildDefinitionQuestion(definitions, { ...options, seed, random });
+}
+
+/**
+ * @param {Array<object>} definitions
+ * @param {{ seed: number | string, random: ReturnType<typeof createRandom>, topic?: string, topicCounts?: Record<string, number> }} options
+ * @returns {object | null}
+ */
+function buildDefinitionQuestion(definitions, options) {
+  const group = pickTopicGroup(definitions, options.random, {
+    minItems: 4,
+    topic: options.topic,
+    topicCounts: options.topicCounts,
+  });
+  if (!group) {
+    return null;
+  }
+
+  const usable = group.items.filter((definition) => !hasDefinitionLeak(definition));
+  const target = options.random.pick(usable);
   if (!target) {
     return null;
   }
 
-  const seenDefinitions = new Set([target.definition.toLowerCase()]);
-  const distractors = [];
-
-  for (const candidate of random.shuffle(definitions)) {
-    if (
-      candidate.term.toLowerCase() === target.term.toLowerCase() ||
-      seenDefinitions.has(candidate.definition.toLowerCase())
-    ) {
-      continue;
-    }
-
-    seenDefinitions.add(candidate.definition.toLowerCase());
-    distractors.push(candidate);
-    if (distractors.length === 3) {
-      break;
-    }
-  }
-
+  const distractors = selectDistractors({
+    candidates: group.items,
+    target,
+    count: 3,
+    getText: (definition) => definition.definition,
+    forbiddenText: target.term,
+    topic: group.topic,
+  });
   if (distractors.length !== 3) {
     return null;
   }
 
-  const choices = random.shuffle([
+  const choices = options.random.shuffle([
     target.definition,
     ...distractors.map((definition) => definition.definition),
   ]);
-  const uniqueChoices = new Set(choices.map((choice) => choice.toLowerCase()));
+  const formattedChoices = choices.map((choice) => capitalizeFirst(choice));
+  const answer = capitalizeFirst(target.definition);
 
-  if (choices.length !== 4 || uniqueChoices.size !== 4) {
+  return {
+    id: makeQuestionId('multiple_choice', options.seed, target.term),
+    type: 'multiple_choice',
+    variant: 'definition',
+    prompt: `What is ${termWithArticle(target.term)}?`,
+    choices: formattedChoices,
+    answer,
+    acceptedAnswers: answerVariants(answer, target),
+    correctIndex: formattedChoices.indexOf(answer),
+    source: { term: target.term, definition: target.definition, topic: group.topic },
+    topic: group.topic,
+  };
+}
+
+/**
+ * @param {Array<object>} definitions
+ * @param {{ seed: number | string, random: ReturnType<typeof createRandom>, topic?: string, topicCounts?: Record<string, number> }} options
+ * @returns {object | null}
+ */
+function buildPurposeQuestion(definitions, options) {
+  const group = pickTopicGroup(definitions, options.random, {
+    minItems: 4,
+    topic: options.topic,
+    topicCounts: options.topicCounts,
+  });
+  if (!group) {
     return null;
   }
 
+  const usable = group.items
+    .map((definition) => ({
+      ...definition,
+      purpose: purposeClause(definition.definition, definition.statement),
+    }))
+    .filter(
+      (definition) =>
+        definition.purpose &&
+        !sharesSignificantWord(definition.purpose, definition.term) &&
+        !hasDefinitionLeak(definition),
+    );
+  const target = options.random.pick(usable);
+  if (!target) {
+    return null;
+  }
+
+  const distractors = selectDistractors({
+    candidates: usable,
+    target,
+    count: 3,
+    getText: (definition) => definition.purpose,
+    forbiddenText: target.term,
+    topic: group.topic,
+  });
+  if (distractors.length !== 3) {
+    return null;
+  }
+
+  const choices = options.random.shuffle([
+    target.purpose,
+    ...distractors.map((definition) => definition.purpose),
+  ]);
+  const formattedChoices = choices.map((choice) => capitalizeFirst(choice));
+  const answer = capitalizeFirst(target.purpose);
+
   return {
-    id: makeQuestionId('multiple_choice', seed, target.term),
+    id: makeQuestionId('multiple_choice', options.seed, `${target.term}:purpose`),
     type: 'multiple_choice',
-    prompt: `Which definition matches "${target.term}"?`,
-    choices,
-    answer: target.definition,
-    correctIndex: choices.indexOf(target.definition),
-    source: { term: target.term, definition: target.definition },
+    variant: 'purpose',
+    prompt: `What is the main purpose or role of ${termWithArticle(target.term)}?`,
+    choices: formattedChoices,
+    answer,
+    acceptedAnswers: answerVariants(answer, target),
+    correctIndex: formattedChoices.indexOf(answer),
+    source: { term: target.term, definition: target.definition, topic: group.topic },
+    topic: group.topic,
+  };
+}
+
+/**
+ * @param {Array<object>} definitions
+ * @param {{ seed: number | string, topic?: string }} options
+ * @returns {object | null}
+ */
+function buildNotQuestion(definitions, options) {
+  const random = createRandom(options.seed);
+  const groups = groupByTopic(definitions).filter((group) => group.items.length >= 3);
+  if (groups.length < 2) {
+    return null;
+  }
+
+  let topicGroup = null;
+  if (options.topic) {
+    topicGroup = groups.find(
+      (group) => group.topic.toLowerCase() === options.topic.toLowerCase(),
+    );
+  } else {
+    topicGroup = random.pick(groups);
+  }
+  if (!topicGroup) {
+    return null;
+  }
+
+  const otherGroups = groups.filter((group) => group.topic !== topicGroup.topic);
+  const otherGroup = random.pick(otherGroups);
+  if (!otherGroup) {
+    return null;
+  }
+
+  const odd = random.pick(otherGroup.items);
+  if (!odd) {
+    return null;
+  }
+
+  const sameTopic = topicGroup.items.filter((definition) => definition.term !== odd.term);
+  const chosen = [];
+  for (const candidate of random.shuffle(sameTopic)) {
+    if (!similarLength(candidate.term, odd.term)) {
+      continue;
+    }
+    chosen.push(candidate);
+    if (chosen.length === 3) {
+      break;
+    }
+  }
+  if (chosen.length !== 3) {
+    return null;
+  }
+
+  const optionsList = random.shuffle([odd, ...chosen]);
+  const formattedChoices = optionsList.map((definition) => formatTerm(definition.term));
+  const answer = formatTerm(odd.term);
+
+  return {
+    id: makeQuestionId('multiple_choice', options.seed, `${odd.term}:not`),
+    type: 'multiple_choice',
+    variant: 'not',
+    prompt: `Which of the following is NOT a key term from ${formatTerm(topicGroup.topic)}?`,
+    choices: formattedChoices,
+    answer,
+    acceptedAnswers: answerVariants(answer, odd),
+    correctIndex: formattedChoices.indexOf(answer),
+    source: { term: odd.term, definition: odd.definition, topic: odd.topic },
+    topic: topicGroup.topic,
   };
 }

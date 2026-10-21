@@ -1,6 +1,26 @@
 const MIN_FUZZY_LENGTH = 5;
 const MAX_TYPO_DISTANCE = 1;
 const NUMERIC_ANSWER = /^[+-]?(?:\d+(?:[.,]\d+)?|\.\d+)$/;
+const STOP_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'by',
+  'for',
+  'from',
+  'in',
+  'is',
+  'of',
+  'on',
+  'or',
+  'the',
+  'to',
+  'with',
+]);
 
 /**
  * @typedef {'exact' | 'close' | 'wrong'} MatchKind
@@ -78,13 +98,134 @@ function isNumericAnswer(value) {
 }
 
 /**
- * Compare a submitted answer with the expected answer.
- *
- * @param {unknown} expected
- * @param {unknown} received
+ * @param {string} word
+ * @returns {string}
+ */
+function singularizeWord(word) {
+  if (word.length <= 3) {
+    return word;
+  }
+  if (word.endsWith('ies') && word.length > 4) {
+    return `${word.slice(0, -3)}y`;
+  }
+  if (/(?:sses|shes|ches|xes|zes)$/u.test(word)) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('s') && !/(?:ss|us|is)$/u.test(word)) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+/**
+ * @param {string} value
+ * @returns {string}
+ */
+function singularizePhrase(value) {
+  return normalizeAnswer(value)
+    .split(' ')
+    .map((word) => singularizeWord(word))
+    .join(' ');
+}
+
+/**
+ * @param {string} value
+ * @returns {string[]}
+ */
+function answerForms(value) {
+  const normalized = normalizeAnswer(value);
+  const forms = new Set([normalized]);
+  const withoutParenthetical = normalized.replace(/\([^)]*\)/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (withoutParenthetical) {
+    forms.add(withoutParenthetical);
+  }
+
+  for (const match of normalized.matchAll(/\(([^)]+)\)/gu)) {
+    forms.add(match[1].trim());
+  }
+
+  const spaced = normalized.replace(/[-_/]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if (spaced) {
+    forms.add(spaced);
+  }
+
+  return [...forms].filter(Boolean);
+}
+
+/**
+ * @param {string} value
+ * @returns {string | null}
+ */
+function initialsOf(value) {
+  const words = normalizeAnswer(value)
+    .replace(/\([^)]*\)/gu, ' ')
+    .replace(/[^a-z0-9\s-]/gu, ' ')
+    .replace(/-/gu, ' ')
+    .split(/\s+/u)
+    .filter(Boolean);
+
+  if (words.length < 2 || words.length > 6) {
+    return null;
+  }
+
+  return words.map((word) => word.charAt(0)).join('');
+}
+
+/**
+ * @param {string} left
+ * @param {string} right
+ * @returns {boolean}
+ */
+function acronymEquivalent(left, right) {
+  const leftNormalized = normalizeAnswer(left).replace(/[^a-z0-9]/gu, '');
+  const rightNormalized = normalizeAnswer(right).replace(/[^a-z0-9]/gu, '');
+
+  if (/^[a-z0-9]{2,8}$/u.test(leftNormalized) && leftNormalized === initialsOf(right)) {
+    return true;
+  }
+  return /^[a-z0-9]{2,8}$/u.test(rightNormalized) && rightNormalized === initialsOf(left);
+}
+
+/**
+ * @param {string} value
+ * @returns {Set<string>}
+ */
+function tokenSet(value) {
+  return new Set(
+    normalizeAnswer(value)
+      .replace(/[^a-z0-9\s]/gu, ' ')
+      .split(/\s+/u)
+      .filter((word) => word && !STOP_WORDS.has(word))
+      .map((word) => singularizeWord(word)),
+  );
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isCompositeAnswer(value) {
+  return /\band\b|,|\/|;/iu.test(value);
+}
+
+/**
+ * @param {Set<string>} left
+ * @param {Set<string>} right
+ * @returns {boolean}
+ */
+function setsEqual(left, right) {
+  if (left.size < 2 || left.size !== right.size) {
+    return false;
+  }
+  return [...left].every((value) => right.has(value));
+}
+
+/**
+ * @param {string} expected
+ * @param {string} received
  * @returns {AnswerComparison}
  */
-export function compareAnswers(expected, received) {
+function compareSingle(expected, received) {
   const expectedNormalized = normalizeAnswer(expected);
   const receivedNormalized = normalizeAnswer(received);
   const base = {
@@ -101,6 +242,27 @@ export function compareAnswers(expected, received) {
     return { ...base, correct: true, match: 'exact', distance: 0 };
   }
 
+  const expectedForms = answerForms(expectedNormalized);
+  const receivedForms = answerForms(receivedNormalized);
+  if (expectedForms.some((form) => receivedForms.includes(form))) {
+    return { ...base, correct: true, match: 'close' };
+  }
+
+  if (singularizePhrase(expectedNormalized) === singularizePhrase(receivedNormalized)) {
+    return { ...base, correct: true, match: 'close' };
+  }
+
+  if (acronymEquivalent(expectedNormalized, receivedNormalized)) {
+    return { ...base, correct: true, match: 'close' };
+  }
+
+  if (
+    (isCompositeAnswer(expectedNormalized) || isCompositeAnswer(receivedNormalized)) &&
+    setsEqual(tokenSet(expectedNormalized), tokenSet(receivedNormalized))
+  ) {
+    return { ...base, correct: true, match: 'close' };
+  }
+
   if (expectedNormalized.length < MIN_FUZZY_LENGTH || isNumericAnswer(expectedNormalized)) {
     return { ...base, correct: false, match: 'wrong' };
   }
@@ -111,6 +273,42 @@ export function compareAnswers(expected, received) {
   }
 
   return { ...base, correct: false, match: 'wrong', distance };
+}
+
+/**
+ * Compare a submitted answer with one expected answer or a list of accepted
+ * answers.
+ *
+ * @param {unknown} expected
+ * @param {unknown} received
+ * @returns {AnswerComparison}
+ */
+export function compareAnswers(expected, received) {
+  if (Array.isArray(expected)) {
+    let best = null;
+
+    for (const candidate of expected) {
+      const comparison = compareSingle(candidate, received);
+      if (comparison.correct) {
+        return comparison;
+      }
+      if (!best || (comparison.distance ?? Infinity) < (best.distance ?? Infinity)) {
+        best = comparison;
+      }
+    }
+
+    return (
+      best ?? {
+        correct: false,
+        match: 'wrong',
+        distance: null,
+        expected: '',
+        received: normalizeAnswer(received),
+      }
+    );
+  }
+
+  return compareSingle(expected, received);
 }
 
 /**
@@ -138,4 +336,39 @@ export function getExpectedAnswer(question) {
   }
 
   return undefined;
+}
+
+/**
+ * Resolve every accepted answer for a non-enumeration question.
+ *
+ * @param {object | null | undefined} question
+ * @returns {unknown[]}
+ */
+export function getExpectedAnswers(question) {
+  if (!question) {
+    return [];
+  }
+
+  if (question.type === 'enumeration') {
+    if (Array.isArray(question.answers)) {
+      return question.answers;
+    }
+    if (Array.isArray(question.items)) {
+      return question.items.map((item) => item.answer);
+    }
+  }
+
+  if (
+    Array.isArray(question.acceptedAnswers) &&
+    question.acceptedAnswers.every((answer) => typeof answer === 'string')
+  ) {
+    return question.acceptedAnswers;
+  }
+
+  if (Array.isArray(question.answers) && question.answers.every((answer) => typeof answer === 'string')) {
+    return question.answers;
+  }
+
+  const answer = getExpectedAnswer(question);
+  return answer === undefined ? [] : [answer];
 }

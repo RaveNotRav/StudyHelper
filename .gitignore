@@ -17,3 +17,6 @@ coverage/
 # Editor & OS files
 .DS_Store
 Thumbs.db
+
+# School reference material (not committed)
+tests/fixtures/reference/

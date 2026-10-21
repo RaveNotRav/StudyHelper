@@ -165,26 +165,63 @@ export function splitSentences(value) {
 }
 
 /**
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function isLikelyHeading(text) {
+  const words = text.match(/[a-z][a-z'-]*/giu) ?? [];
+  if (words.length === 0) {
+    return true;
+  }
+  if (/[.!?]$/u.test(text)) {
+    return false;
+  }
+  if (words.length <= 4) {
+    return true;
+  }
+
+  const titleWords = words.filter((word) => /^[A-Z]/u.test(word)).length;
+  return titleWords >= Math.ceil(words.length * 0.6);
+}
+
+/**
  * Turn raw lecture text or slide text into sentence units, preserving bullets.
+ * Headings update the topic carried by subsequent units.
  *
  * @param {unknown} text
- * @returns {Array<{ text: string, bullet: boolean }>}
+ * @returns {Array<{ text: string, bullet: boolean, topic: string }>}
  */
 export function splitIntoUnits(text) {
   const units = [];
   const lines = String(text ?? '').split(/\r?\n/u);
+  let topic = '';
 
   for (const rawLine of lines) {
     const bullet = BULLET_PATTERN.test(rawLine);
     const line = stripBullet(rawLine);
 
-    if (!line || isMetadataLine(line)) {
+    if (!line) {
+      continue;
+    }
+
+    const slideTitle = line.match(/^slide\s*\d+\s*:\s*(.+)$/iu);
+    if (slideTitle) {
+      topic = normalizeWhitespace(slideTitle[1]);
+      continue;
+    }
+
+    if (isMetadataLine(line)) {
+      continue;
+    }
+
+    if (isLikelyHeading(line)) {
+      topic = line;
       continue;
     }
 
     for (const sentence of splitSentences(line)) {
       if (!isMetadataLine(sentence)) {
-        units.push({ text: sentence, bullet });
+        units.push({ text: sentence, bullet, topic });
       }
     }
   }

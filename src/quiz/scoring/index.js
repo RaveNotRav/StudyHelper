@@ -1,2 +1,14 @@
-export { normalizeAnswer, compareAnswers, getExpectedAnswer } from './compare.js';
-export { calculatePercentage, scoreQuiz, isAnswerCorrect } from './score.js';
+export {
+  normalizeAnswer,
+  compareAnswers,
+  getExpectedAnswer,
+  getExpectedAnswers,
+} from './compare.js';
+export {
+  calculatePercentage,
+  scoreEnumeration,
+  scoreQuestion,
+  scoreQuiz,
+  splitEnumerationResponse,
+  isAnswerCorrect,
+} from './score.js';

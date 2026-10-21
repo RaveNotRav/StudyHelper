@@ -553,6 +553,21 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 3d | Done | `quizzes.js` save/get/list/deleteByDoc; real score/maxScore/percentage + actual mode; docId/createdDate indexes with newest-first limit; missing document and forced read/write failures reject with `DbError`; 7 quiz tests pass (92 total); `npm run build` passes |
 | 2026-10-21 | Task 4 | Done | Sentence/definition extraction handles bullets, is/are/refers to/is defined as/colon forms, and filters author/slide/date/thank-you/question metadata; 4 lecture fixtures including the 8-sentence PPTX regression; yields 12 biology, 12 CS, 7 slide, and 8 PPTX facts; deterministic; 25 extraction tests pass (117 total); `npm run build` passes |
 | 2026-10-21 | Task 5 | Done | Seeded builders for multiple-choice (4 unique choices), true/false (grammatical statements + different-term false source), fill-in-the-blank (`_____`, no answer leak), identification (answer absent, <=8 words), and matchmaking (4-6 pairs with valid pairId mappings); insufficient input returns `null`; 12 builder tests pass (129 total); 1,224 outputs across 4 fixtures x 51 seeds validated with 0 failures; manual sample review done; `npm run build` passes |
+| 2026-10-21 | Task 5.5 | Done | Reference-quality upgrade: topic-aware grouping/balancing; definition/purpose/NOT multiple-choice; true/sibling/attribute/negation true-false; source-sentence cloze; natural identification prompts with accepted singular/plural/acronym answers; 5 matching items + 3-4 same-topic distractors; enumeration type with order-insensitive partial credit; accepted-answer and composite scoring (including the interview regression); builder utilities split into modules under 500 lines; 150 tests pass; `npm run build` passes |
+
+### Task 5.5 reference-quality decisions
+
+- Reference quiz: local school PDF extracted to `tests/fixtures/reference/se2-long-quiz.txt`; the `tests/fixtures/reference/` directory is gitignored.
+- Topic metadata: headings and `Slide N:` titles become `topic`; builders group and balance by topic.
+- Multiple-choice: definition, purpose/role, and `NOT` variants. Distractors stay in the same topic, avoid answer/question-term leakage, and prefer similar length. Purpose clauses reject mutable/passive properties such as `can be changed`.
+- True/false: true, same-topic sibling, attribute swap (`states as arrows...`), and lexical/auxiliary negation. Cross-topic distractors are rejected.
+- Fill-in-blank: blanks a key term inside a complete source statement; colon headings and the old `_____ is <definition>` template are rejected.
+- Identification: natural prompts, display capitalization, accepted answers include singular/plural, hyphen/space, parenthetical/full-form, and acronym variants.
+- Matching: five descriptions plus 3-4 same-topic extra terms; requires at least eight unique terms, so `lecture-slides.txt` returns `null` by design.
+- Enumeration: explicit `N types/levels/steps of X` sentences and a topic key-term fallback; scoring is order-insensitive and awards partial credit.
+- Scoring: accepted-answer arrays, acronym equivalence, singular/plural token-set composites, and enumeration `earned`/`maxScore`. The regression `Closed interviews and open interviews` is accepted for `Closed and Open Interview`.
+- Current limitation: `NOT` multiple-choice requires at least two topics with three terms each; single-topic fixtures do not produce that variant.
+
 
 ### DB layer summary
 
