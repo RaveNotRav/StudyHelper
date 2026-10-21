@@ -514,6 +514,8 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 3d | `src/db/quizzes.js` | Save/list/get/deleteByDoc; all failures reject with `DbError` |
 | 4 | `src/quiz/extraction` | Sentences, definitions, educational/metadata filters |
 | 5 | `src/quiz/builders` | `multipleChoice`, `trueFalse`, `fillBlank`, `identification`, `matchmaking` only |
+| 5.5 | `src/quiz/builders` | Reference-quality prompts/distractors, topic balancing, enumeration + accepted-answer scoring |
+| B | `src/ai` (planned) | Optional local AI hybrid; plan only, no implementation yet |
 | 6 | `src/quiz/validation` | Schema checks, source grounding, answer-leak detection |
 | 7 | `src/quiz/engine` + `random` | Mode/count honoring, no 30 cap, seeded RNG, dedupe |
 | 8 | `src/parsers` | PDF/PPTX parsing, Blob output, local PDF worker |
@@ -554,6 +556,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 4 | Done | Sentence/definition extraction handles bullets, is/are/refers to/is defined as/colon forms, and filters author/slide/date/thank-you/question metadata; 4 lecture fixtures including the 8-sentence PPTX regression; yields 12 biology, 12 CS, 7 slide, and 8 PPTX facts; deterministic; 25 extraction tests pass (117 total); `npm run build` passes |
 | 2026-10-21 | Task 5 | Done | Seeded builders for multiple-choice (4 unique choices), true/false (grammatical statements + different-term false source), fill-in-the-blank (`_____`, no answer leak), identification (answer absent, <=8 words), and matchmaking (4-6 pairs with valid pairId mappings); insufficient input returns `null`; 12 builder tests pass (129 total); 1,224 outputs across 4 fixtures x 51 seeds validated with 0 failures; manual sample review done; `npm run build` passes |
 | 2026-10-21 | Task 5.5 | Done | Reference-quality upgrade: topic-aware grouping/balancing; definition/purpose/NOT multiple-choice with grammatical-parallel choice filtering; true/sibling/attribute/negation true-false; source-sentence cloze; natural identification prompts with accepted singular/plural/acronym answers; 5 matching items + 3-4 same-topic distractors; enumeration only from explicit type/level/step lists, with order-insensitive partial credit; accepted-answer and composite scoring (including the interview regression); builder utilities split into modules under 500 lines; 151 tests pass; `npm run build` passes |
+| 2026-10-21 | Part B plan | Done | Added local AI hybrid roadmap to this report: runtime, four-channel IPC, model registry/hardware, module layout, question envelope, prompts, grounding/validation/repair, fallback/cancel/timeouts, security, tests, and B1-B8 checkpoints. No AI code, dependency, model, or UI added. |
 
 ### Task 5.5 reference-quality decisions
 
@@ -569,6 +572,226 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - Current limitation: `NOT` multiple-choice requires at least two topics with three terms each; single-topic fixtures do not produce that variant.
 
 
+### Part B - Local AI Hybrid Roadmap (Plan Only)
+
+**Status:** plan only. No AI dependency, model, IPC handler, or UI is added in this step. The deterministic builders remain the default and must stay independently usable.
+
+#### Goals and non-goals
+
+- **Goal:** optional local AI that improves coverage and natural wording when the rule-based builders cannot produce enough good questions.
+- **Goal:** fully offline after an explicit model download. No cloud API, API key, account, or document upload.
+- **Goal:** AI output is always schema-validated, grounded to the supplied text, and revalidated before it reaches the quiz engine.
+- **Goal:** graceful rule-based fallback on every AI failure path.
+- **Non-goal:** replacing deterministic scoring, validation, or the existing quiz flow.
+- **Non-goal:** bundling model weights in the installer or running inference in the renderer.
+- **Non-goal:** AI-generated essay/programming grading in the first iteration; math support is a guarded extension described below.
+
+#### Runtime architecture
+
+```text
+renderer (existing UI)
+  -> preload contextBridge (four narrow methods)
+  -> Electron main process
+  -> AI service (queue, timeout, cancel, validation, fallback)
+  -> node-llama-cpp
+  -> GGUF model under userData/models
+```
+
+- Inference runs only in the Electron main process. The renderer never imports `node-llama-cpp`, receives a model path, or performs network access for AI.
+- AI is **off by default**. The user explicitly enables it and explicitly downloads a model.
+- One generation job runs at a time. Additional requests wait in a small FIFO queue; the renderer can cancel by `requestId`.
+- The model is loaded lazily, unloaded after an idle period (planned 5 minutes), and unloaded on app quit.
+- Model files live under `app.getPath('userData')/models/<modelId>/`. Downloads use a temp file plus atomic rename, disk-space preflight, size verification, and SHA-256 verification.
+- `node-llama-cpp` native binaries are marked `asarUnpack`; a packaged Windows smoke test is required before this is considered complete.
+- No renderer CSP relaxation and no new remote asset loading.
+- No telemetry. Document text stays on the machine.
+
+#### IPC contract
+
+Only these channels are exposed through preload. All payloads are validated in main; malformed payloads reject without starting work. There is no generic filesystem or model-path IPC.
+
+| Channel | Direction | Payload | Result |
+|---|---|---|---|
+| `ai:status` | invoke | none | `{ enabled, model: { id, state, downloadedBytes, totalBytes }, runtime: { ramGb, cpuCores, gpu }, lastError }` |
+| `ai:download-model` | invoke | `{ modelId }` | `{ requestId, started: true }`; progress is read via `ai:status` |
+| `ai:generate` | invoke | `{ requestId, text, mode, count, topicHints? }` | `{ questions, meta: { provider, modelId, fallback, reason } }` |
+| `ai:cancel` | invoke | `{ requestId }` | `{ cancelled: boolean }` |
+
+- `requestId` must match a strict UUID/opaque-token format and is unique per operation.
+- `mode` is an allowlist of supported builder modes; `count` is bounded (planned 1-30).
+- `text` length is bounded; no renderer-supplied file paths are accepted.
+- Generation and download progress never require a streaming channel in v1; the UI polls `ai:status`.
+- IPC handlers verify the sender is the main application window and reject other frames.
+
+#### Model registry and hardware selection
+
+- Planned registry entries:
+  - `qwen2.5-3b-instruct-q4_k_m`: about 2 GB, minimum 8 GB RAM, preferred for 8-12 GB systems or CPU-only inference.
+  - `qwen2.5-7b-instruct-q4_k_m`: about 4.5 GB, minimum 16 GB RAM, preferred for 16 GB+ systems with a usable GPU backend.
+- Registry fields: id, display name, GGUF filename, download URL, exact byte size, SHA-256, minimum RAM, license, quantization, context size.
+- Model choice is a recommendation from detected total/free RAM, CPU cores, and available GPU backend; the user can choose another model only if the minimum RAM check passes.
+- Verify the final model URL, checksum, and license at implementation time; do not hard-code an unverified mirror.
+- If the machine cannot meet the minimum, AI stays unavailable and the deterministic path is used. No partial/low-memory model load is attempted.
+- Models are never committed to git and never included in the app bundle.
+
+#### Planned module layout
+
+```text
+src/ai/
+  models.js          model registry, recommendation, size/checksum metadata
+  hardware.js        RAM, CPU, GPU backend probe
+  model-manager.js   download, resume, verify, delete, status
+  provider.js        provider interface + node-llama-cpp adapter
+  mock-provider.js   deterministic test provider (no native import)
+  prompts.js         system/user prompt builders
+  schemas.js         question envelope + per-type JSON schemas
+  generation.js      queue, load/generate, parse, repair, fallback
+  grounding.js       exact-quote and answer-support checks
+  errors.js          typed AI errors mapped to fallback reasons
+  ipc.js             main-process handlers and payload validation
+```
+
+- `provider.js` exposes `status()`, `load(modelId)`, `generate({ prompt, schema, signal, timeoutMs })`, and `unload()`.
+- The native module is imported dynamically only inside the adapter. Unit tests and the renderer must run without the native dependency installed.
+- `mock-provider.js` returns controlled valid/invalid/timeout fixtures so IPC, validation, fallback, and cancellation can be tested without a model.
+- AI candidate questions use the same internal question shape as builders; AI does not get a separate scoring path.
+
+#### AI question envelope
+
+All AI output is one JSON object, constrained by JSON Schema and capped in size.
+
+```json
+{
+  "schemaVersion": 1,
+  "mode": "multiple_choice",
+  "questions": [
+    {
+      "type": "multiple_choice",
+      "prompt": "Which term matches this definition? ...",
+      "topic": "Requirements",
+      "source": {
+        "quote": "An interview that uses predefined questions is a closed interview.",
+        "topic": "Requirements"
+      },
+      "explanation": "The source defines a closed interview as using predefined questions.",
+      "difficulty": "easy",
+      "choices": [
+        { "id": "a", "text": "Closed interview" },
+        { "id": "b", "text": "Open interview" },
+        { "id": "c", "text": "Requirements discovery" },
+        { "id": "d", "text": "Layered architecture" }
+      ],
+      "correctChoiceId": "a",
+      "acceptedAnswers": ["closed interview", "closed interviews"]
+    }
+  ]
+}
+```
+
+- Type-specific required fields:
+  - `multiple_choice`: exactly 4 unique choices, one `correctChoiceId`, no `all/none of the above`.
+  - `true_false`: `statement`, boolean `answer`.
+  - `identification`: `answer`, non-empty `acceptedAnswers`.
+  - `fill_in_blank`: `prompt` with exactly one blank, `answer`, `acceptedAnswers`.
+  - `matchmaking`: 5 `items` with descriptions/answers plus 3-4 same-topic `distractors`.
+  - `enumeration`: explicit-list prompt, `answers`, `partialCredit: true`.
+- Every question requires `source.quote` and a topic. Questions without a source quote are rejected.
+- IDs are generated in main after validation; model-provided IDs are ignored.
+- Text fields are plain text, length-capped, and HTML-stripped.
+
+#### Prompt strategy
+
+- **System prompt:** expert exam writer; use only the delimited source text; never add outside facts; every question must be answerable from its quote; return only schema-valid JSON; do not invent enumerations; distractors must be same-topic, plausible, and grammatically parallel.
+- **User prompt:** mode, requested count, topic hints, exact output schema, and source text inside explicit delimiters such as `<<<SOURCE ... SOURCE>>>`.
+- **Chunking:** split by extracted topic/section, cap chunks at roughly 1,200-1,500 words, and carry a one-sentence overlap. Keep topic labels and source indices with each chunk.
+- **Examples:** small synthetic few-shot examples per mode, kept separate from school/reference content.
+- **Decoding:** low temperature (planned 0.2), deterministic seed derived from request data, fixed context size, and a hard output-token cap.
+- **Schemas:** prefer node-llama-cpp JSON-schema grammar/constrained output. If the installed version cannot enforce a schema, use prompt + parse + validate + one repair attempt; never accept unchecked prose.
+- **Prompt injection:** source text is data inside delimiters; instructions inside the source must be ignored. Grounding validation is the final defense, not the prompt.
+- **Enumeration:** the prompt must require an explicit `N types/levels/steps of X` sentence and a quote containing the list. Sources without one must yield no enumeration questions.
+- **Math extension:** future computation questions require `problem`, `answer`, `tolerance`, and `workedSolution`; the model is never the authority for arithmetic. A deterministic evaluator recomputes the result and rejects mismatches.
+
+#### Validation before acceptance
+
+1. **Transport/schema:** parse JSON, enforce the envelope and per-type schema, cap counts and field lengths, reject unknown modes/types.
+2. **Grounding:** normalize whitespace/case and require `source.quote` to be an exact substring of the supplied chunk. Reject fabricated or paraphrased quotes.
+3. **Answer support:** the answer/term must occur in the quote; the correct choice must be supported by the quote; a true/false statement must be entailed by the quote; matching answers must occur in their descriptions' source text.
+4. **Leakage:** no answer term in the prompt or blank, no question-term repetition in choices, no definition/answer pair leakage.
+5. **Choice quality:** 4 unique choices, same topic, same grammatical shape as the correct answer, similar length, no meta options.
+6. **Enumeration:** quote contains an explicit list marker and the item count; returned items match the quote items. Otherwise reject.
+7. **Deduplication:** reject duplicates within the AI batch and against rule-based candidates using normalized prompt/answer keys.
+8. **Language:** reject author/date/slide/thank-you/question metadata, empty prompts, duplicate choices, and malformed cloze.
+9. **Repair:** on validation failure, retry once with concise validator feedback. A second failure drops the candidate; invalid candidates are never partially accepted.
+10. **Reuse:** the deterministic validation layer from Task 6 remains authoritative for shape, grounding, and leakage checks.
+
+#### Fallback, cancellation, and failure behavior
+
+- AI is used only when enabled, a verified model is loaded, and the request passes preflight.
+- Fallback to deterministic builders occurs when AI is disabled, the model is missing/corrupt, hardware is insufficient, load fails, generation times out, the request is cancelled, output fails validation after repair, or too few valid questions remain.
+- Fallback is non-blocking and silent in the quiz flow. `meta.fallback` and `meta.reason` are returned for diagnostics/status, not shown as an error modal.
+- Planned timeouts: model load 90 seconds, single generation 60 seconds, total operation 120 seconds. A watchdog aborts the native context on timeout.
+- Cancellation aborts generation or download, releases the queue slot, and leaves the model/status consistent.
+- If fallback also yields too few questions, the existing engine behavior applies; AI is not retried recursively.
+
+#### Security and privacy
+
+- Local-only inference; no document text, prompts, or results leave the machine.
+- Only explicit model downloads use the network, from the registry URL, with checksum verification.
+- No arbitrary paths from the renderer; `modelId` is an allowlist key.
+- Native output is untrusted text: strip HTML, cap length, and never inject it as HTML.
+- Reject IPC from non-main frames; validate all payloads at the boundary.
+- Signed packaged-build smoke test for the unpacked native binary; no model download during install.
+- Disk-space and write-failure handling are explicit; failed downloads do not leave a usable-looking partial model.
+
+#### Test plan
+
+- Unit tests: registry/recommendation, hardware probe, prompt construction, schema validation, grounding, leakage, dedupe, fallback selection, error mapping.
+- Mock-provider tests: valid output per mode, invalid JSON, schema violations, fabricated quote, unsupported answer, timeout, cancel, partial batch, and insufficient valid output.
+- IPC tests: payload allowlists, sender validation, request IDs, status polling, download/cancel, concurrent requests.
+- Grounding negative tests: paraphrased quote, answer absent from quote, enumeration without an explicit list, math answer mismatch.
+- Integration tests: AI disabled -> deterministic only; AI enabled with mock -> validated AI questions; AI failure -> deterministic fallback; cancellation -> no late result.
+- Packaging test: native module loads from `asarUnpack`; mock provider remains the default in CI.
+- The existing 151-test deterministic suite must remain green and must not require the AI dependency or a model.
+- Manual evaluation: generate against the four fixtures and compare style/accuracy with the reference quiz; record pass rate and fallback reasons.
+
+#### Planned subtasks and checkpoints
+
+| Step | Work | Checkpoint |
+|---|---|---|
+| B1 | Finalize envelope/schema, grounding rules, validator fixtures, mock provider contract | Schema and negative tests pass with no native dependency |
+| B2 | Model registry, hardware probe, model manager with mocked download/checksum/atomic rename | Status/download/cancel tests pass; no UI |
+| B3 | Provider interface + mock provider; dynamic native adapter stub | AI service runs against mock; deterministic suite unchanged |
+| B4 | Main IPC handlers, preload API, payload validation, queue/timeout/cancel | IPC contract tests and fallback test pass |
+| B5 | Add optional `node-llama-cpp`, `asarUnpack`, packaged smoke test | Packaged app loads native module; model still external |
+| B6 | Prompts, constrained generation, validation/repair, grounding, dedupe, fallback | All AI negative/positive tests pass with mock and one real local model |
+| B7 | UI opt-in/status/download/progress/cancel/fallback note | Manual end-to-end review; no change to rule-based flow |
+| B8 | Real-model benchmark/evaluation and tuning | Documented accuracy, latency, RAM, and fallback report |
+
+- B1-B4 can be developed and tested without downloading a model.
+- Adding the native dependency or a model requires explicit user approval at B5.
+- No UI work starts before B4 and the validation/fallback gates pass.
+
+#### Open decisions before implementation
+
+- Confirm exact model IDs, download sources, checksums, and license terms.
+- Confirm the `node-llama-cpp` version/Electron ABI and Windows GPU/CPU backends to ship.
+- Decide whether 3B-only is the default distribution and whether 7B is opt-in.
+- Decide whether model download progress needs a dedicated event channel or status polling is sufficient.
+- Confirm the math evaluator scope and whether math questions remain deferred.
+- Confirm the acceptable latency/quality thresholds on the minimum supported hardware.
+
+#### Acceptance criteria for Part B implementation
+
+- AI is optional, off by default, local-only, and never required for quiz generation.
+- Every accepted AI question has an exact source quote and passes schema, grounding, leakage, shape, and dedupe checks.
+- No fabricated quotes or unsupported answers reach the quiz engine.
+- Every failure path returns deterministic questions or the existing insufficient-input behavior.
+- Cancellation and timeouts leave no stuck queue or loaded model.
+- Model weights are downloaded to `userData/models`, never bundled, and verified by checksum.
+- No renderer network access or new CSP relaxation.
+- Deterministic tests remain green without the AI dependency or model.
+
+
 ### DB layer summary
 
 - `documents` (`keyPath: id`): document metadata, `parsedText`, `slides`, and `hasFile`; legacy `fileDataBase64` is retained but stripped from `listDocuments()` and `getDocument()`.
@@ -576,6 +799,6 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - `quizzes` (`keyPath: id`): saved results with real score, maxScore, calculated percentage, and actual mode; `docId` and `createdDate` indexes support filtering and newest-first listing.
 - Migration: v2 -> v3 is non-destructive. Inline files are copied into `files`, original base64 is retained, `hasFile` is set, malformed files are logged and skipped, and reopening does not duplicate records.
 - Cascade and errors: document deletion removes the document, source file, and all matching quizzes in one transaction with rollback on failure; DB APIs reject with `DbError`.
-- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, and Tasks 6-10 (validation, engine, parsers, components, final swap).
+- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 6-10 (validation, engine, parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
 
 **End of report.** Rewrite in progress; see the progress log above.
