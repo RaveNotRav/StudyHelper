@@ -215,7 +215,7 @@ describe('multipleChoice', () => {
       const question = buildMultipleChoice(facts, { seed: 7, variant: 'definition' });
       expect(question).not.toBeNull();
       expect(question.variant).toBe('definition');
-      expect(question.prompt).toMatch(/^What is /u);
+      expect(question.prompt).toMatch(/^What (?:is|are) /u);
       expect(question.choices).toHaveLength(4);
       expect(new Set(question.choices.map((choice) => choice.toLowerCase())).size).toBe(4);
       expect(question.choices).toContain(question.answer);
@@ -234,6 +234,41 @@ describe('multipleChoice', () => {
       const lengths = question.choices.map((choice) => choice.length);
       expect(Math.min(...lengths) / Math.max(...lengths)).toBeGreaterThanOrEqual(0.5);
     }
+  });
+
+  it('uses a plural copula for plural terms', () => {
+    const question = buildMultipleChoice(
+      [
+        {
+          term: 'Mitochondria',
+          definition: 'organelles that produce ATP',
+          statement: 'Mitochondria are organelles that produce ATP.',
+          topic: 'Biology',
+        },
+        {
+          term: 'Ribosomes',
+          definition: 'structures that assemble proteins',
+          statement: 'Ribosomes are structures that assemble proteins.',
+          topic: 'Biology',
+        },
+        {
+          term: 'Chloroplasts',
+          definition: 'organelles that carry out photosynthesis',
+          statement: 'Chloroplasts are organelles that carry out photosynthesis.',
+          topic: 'Biology',
+        },
+        {
+          term: 'Enzymes',
+          definition: 'proteins that catalyze chemical reactions',
+          statement: 'Enzymes are proteins that catalyze chemical reactions.',
+          topic: 'Biology',
+        },
+      ],
+      { seed: 1, variant: 'definition' },
+    );
+
+    expect(question).not.toBeNull();
+    expect(question.prompt).toMatch(/^What are /u);
   });
 
   it('builds a purpose/role question from real purpose clauses', () => {

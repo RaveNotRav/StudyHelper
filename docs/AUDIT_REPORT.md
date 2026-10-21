@@ -558,14 +558,14 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 5.5 | Done | Reference-quality upgrade: topic-aware grouping/balancing; definition/purpose/NOT multiple-choice with grammatical-parallel choice filtering; true/sibling/attribute/negation true-false; source-sentence cloze; natural identification prompts with accepted singular/plural/acronym answers; 5 matching items + 3-4 same-topic distractors; enumeration only from explicit type/level/step lists, with order-insensitive partial credit; accepted-answer and composite scoring (including the interview regression); builder utilities split into modules under 500 lines; 151 tests pass; `npm run build` passes |
 | 2026-10-21 | Part B plan | Done | Added local AI hybrid roadmap to this report: runtime, four-channel IPC, model registry/hardware, module layout, question envelope, prompts, grounding/validation/repair, fallback/cancel/timeouts, security, tests, and B1-B8 checkpoints. No AI code, dependency, model, or UI added. |
 | 2026-10-21 | Task 6 | Done | `src/quiz/validation` schema checks for all six types, exact normalized source grounding, answer support, phrase-boundary leak detection, and Jaccard near-duplicate removal with first-item retention; `validateQuestions` rejects invalid items then dedupes with original indexes; 245 generated questions across 4 fixtures x 10 seeds pass with 0 invalid; 22 validation tests pass (173 total); `npm run build` passes. |
-| 2026-10-21 | Task 6 verify | Done | Focused rejection coverage added for casing/plural answer leaks, fabricated source terms, missing MCQ answers, and mismatched matching `pairId`; matching answer options now reject a valid-but-wrong item id via `option_pair_mismatch`; 22 validation tests and 182 total tests pass; `npm run build` passes. |
-| 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions with 4 MCQ, 3 T/F, 1 matching, 1 fill, and 1 identification; 9 engine tests pass (182 total); `npm run build` passes. |
+| 2026-10-21 | Task 6 verify | Done | Focused rejection coverage added for casing/plural answer leaks, fabricated source terms, missing MCQ answers, and mismatched matching `pairId`; matching answer options now reject a valid-but-wrong item id via `option_pair_mismatch`; 22 validation tests and 183 total tests pass; `npm run build` passes. |
+| 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions with 4 MCQ, 3 T/F, 1 matching, 1 fill, and 1 identification; 9 engine tests pass (183 total); `npm run build` passes. |
 
 ### Task 5.5 reference-quality decisions
 
 - Reference quiz: local school PDF extracted to `tests/fixtures/reference/se2-long-quiz.txt`; the `tests/fixtures/reference/` directory is gitignored.
 - Topic metadata: headings and `Slide N:` titles become `topic`; builders group and balance by topic.
-- Multiple-choice: definition, purpose/role, and `NOT` variants. Distractors stay in the same topic, avoid answer/question-term leakage, prefer similar length, and must share the correct answer's grammatical shape (base verb, gerund, infinitive, noun phrase, or third-person verb). Purpose clauses reject mutable/passive properties such as `can be changed`.
+- Multiple-choice: definition, purpose/role, and `NOT` variants. Distractors stay in the same topic, avoid answer/question-term leakage, prefer similar length, and must share the correct answer's grammatical shape (base verb, gerund, infinitive, noun phrase, or third-person verb). Purpose clauses reject mutable/passive properties such as `can be changed`. Definition prompts use `What is` or `What are` according to the term's number.
 - True/false: true, same-topic sibling, attribute swap (`states as arrows...`), and lexical/auxiliary negation. Cross-topic distractors are rejected.
 - Fill-in-the-blank: blanks a key term inside a complete source statement; colon headings and the old `_____ is <definition>` template are rejected.
 - Identification: natural prompts, display capitalization, accepted answers include singular/plural, hyphen/space, parenthetical/full-form, and acronym variants.
@@ -585,7 +585,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - Near-duplicate removal uses prompt/answer/content token Jaccard similarity, exact normalized prompt/answer keys, matchmaking item overlap, and strips generic `choose/select ... answer` boilerplate. The first occurrence is kept.
 - `validateQuestions` validates first, rejects invalid items, then dedupes accepted items. Rejections include the original index, reason (`invalid` or `duplicate`), error code, and `duplicateOf` for duplicates. `dedupe: false` returns all schema/grounding/leak-valid questions.
 - The Task 7 engine passes parsed document text into `validateQuestions` and consumes only the filtered, deduplicated lists.
-- Evidence: 245 generated questions across 4 fixtures x 10 seeds accepted with 0 invalid; 22 validation tests; rejection checks cover casing/plural leaks, fabricated terms, missing MCQ answers, and mismatched matching `pairId`; 182 total tests; `npm run build` passes.
+- Evidence: 245 generated questions across 4 fixtures x 10 seeds accepted with 0 invalid; 22 validation tests; rejection checks cover casing/plural leaks, fabricated terms, missing MCQ answers, and mismatched matching `pairId`; 183 total tests; `npm run build` passes.
 
 ### Task 7 engine decisions
 
@@ -598,7 +598,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - Selection keeps topic counts level across the final set, then applies a deterministic seeded shuffle. The same document, mode, count, and seed always produce the same quiz and IDs.
 - Shortfalls return fewer questions and a clear message; no low-quality or invented questions are padded. Empty text, unknown modes, invalid counts, and unusable content also return explicit messages with an empty list.
 - The 8-sentence PPTX regression yields 10/10 valid questions from 4 MCQ, 3 true/false, 1 matching, 1 fill-in-blank, and 1 identification.
-- Evidence: 50-question default and 35-question request both return exactly the requested count for the biology fixture; 9 engine tests; 182 total tests; `npm run build` passes.
+- Evidence: 50-question default and 35-question request both return exactly the requested count for the biology fixture; 9 engine tests; 183 total tests; `npm run build` passes.
 
 
 ### Part B - Local AI Hybrid Roadmap (Plan Only)

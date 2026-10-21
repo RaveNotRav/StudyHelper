@@ -5,6 +5,7 @@ import {
   choiceShape,
   formatTerm,
   groupByTopic,
+  isPluralTerm,
   makeQuestionId,
   normalizeDefinitions,
   pickTopicGroup,
@@ -106,12 +107,13 @@ function buildDefinitionQuestion(definitions, options) {
   ]);
   const formattedChoices = choices.map((choice) => capitalizeFirst(choice));
   const answer = capitalizeFirst(target.definition);
+  const copula = isPluralTerm(target.term) ? 'are' : 'is';
 
   return {
     id: makeQuestionId('multiple_choice', options.seed, target.term),
     type: 'multiple_choice',
     variant: 'definition',
-    prompt: `What is ${termWithArticle(target.term)}?`,
+    prompt: `What ${copula} ${termWithArticle(target.term)}?`,
     choices: formattedChoices,
     answer,
     acceptedAnswers: answerVariants(answer, target),
