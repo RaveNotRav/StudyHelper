@@ -12,8 +12,11 @@ function escapeXml(value) {
     .replace(/'/gu, '&apos;');
 }
 
-function paragraph(text) {
-  return `<a:p><a:r><a:t>${escapeXml(text)}</a:t></a:r></a:p>`;
+function paragraph(line) {
+  const text = typeof line === 'string' ? line : line.text;
+  const size = typeof line === 'string' ? 0 : line.size;
+  const properties = size > 0 ? `<a:rPr sz="${size}"/>` : '';
+  return `<a:p><a:r>${properties}<a:t>${escapeXml(text)}</a:t></a:r></a:p>`;
 }
 
 function slideXml(lines) {

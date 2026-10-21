@@ -9,6 +9,7 @@ import {
   ParserError,
   ParserErrorCode,
 } from './errors.js';
+import { reconstructPdfPage } from './pdf-layout.js';
 
 const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d];
 let pdfjsPromise;
@@ -47,35 +48,7 @@ async function loadPdfjs() {
   return pdfjsPromise;
 }
 
-/**
- * @param {object[]} items
- * @returns {string}
- */
-function pageText(items) {
-  const parts = [];
 
-  for (const item of items) {
-    if (!item || typeof item.str !== 'string') {
-      continue;
-    }
-    if (item.str) {
-      parts.push(item.str);
-    }
-    if (item.hasEOL) {
-      parts.push('\n');
-    } else if (item.str) {
-      parts.push(' ');
-    }
-  }
-
-  return parts
-    .join('')
-    .replace(/[ \t]+\n/gu, '\n')
-    .replace(/\s+([,.;:!?])/gu, '$1')
-    .replace(/[ \t]{2,}/gu, ' ')
-    .replace(/\n{3,}/gu, '\n\n')
-    .trim();
-}
 
 /**
  * Parse a PDF Blob into plain text. The original Blob is returned unchanged.
@@ -117,7 +90,7 @@ export async function parsePdf(blob) {
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const content = await page.getTextContent();
-      pages.push(pageText(content.items ?? []));
+      pages.push(reconstructPdfPage(content.items ?? []));
       page.cleanup();
     }
 

@@ -99,7 +99,7 @@ const EXCLUDED_CONTENT = [
   },
   {
     label: 'closing/agenda',
-    pattern: /\b(?:thank you|q\s*&\s*a|agenda|table of contents)\b|questions\?/iu,
+    pattern: /\b(?:thank you|q\s*&\s*a|agenda|table of contents)\b|^(?:\d+\s+)?questions\?\s*$/iu,
   },
   {
     label: 'title/cover',

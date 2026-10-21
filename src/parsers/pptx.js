@@ -21,80 +21,166 @@ const ZIP_SIGNATURES = [
 ];
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-/**
- * @param {string} xml
- * @returns {string[]}
- */
-function regexTextLines(xml) {
-  const paragraphs = [...xml.matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/giu)];
-  const source = paragraphs.length > 0
-    ? paragraphs.map((match) => match[1])
-    : [xml];
+const PRESENTER_LINE =
+  /^(?:presented|prepared|submitted|authored|compiled)\s+by\b|^(?:instructor|presenter|professor|lecturer|name|course|date|module|lecture|slide|page)\b/iu;
+const BULLET_START = /^(?:[•▪◦■✓➢❑⚬●○]|[-*])\s+/u;
 
-  return source
-    .map((paragraph) =>
-      [...paragraph.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/giu)]
-        .map((match) => decodeXml(match[1]).trim())
-        .filter(Boolean)
-        .join(''),
-    )
-    .map((line) => line.trim())
-    .filter(Boolean);
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function wordCount(value) {
+  return (String(value ?? '').match(/[a-z][a-z'-]*/giu) ?? []).length;
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function usableTitleLine(value) {
+  const text = value.trim();
+  return Boolean(
+    text &&
+      text.length <= 80 &&
+      wordCount(text) <= 12 &&
+      !BULLET_START.test(text) &&
+      !/[.!?]$/u.test(text),
+  );
+}
+
+/**
+ * @param {string} body
+ * @returns {number}
+ */
+function regexParagraphSize(body) {
+  const sizes = [...body.matchAll(/\bsz="(\d+)"/gu)]
+    .map((match) => Number(match[1]))
+    .filter((size) => Number.isFinite(size) && size > 0);
+  return sizes.length > 0 ? Math.max(...sizes) : 0;
 }
 
 /**
  * @param {string} xml
- * @returns {string[]}
+ * @returns {Array<{ text: string, size: number }>}
  */
-function slideTextLines(xml) {
+function regexSlideParagraphs(xml) {
+  const paragraphs = [...xml.matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/giu)];
+  const source = paragraphs.length > 0 ? paragraphs.map((match) => match[1]) : [xml];
+
+  return source
+    .map((paragraph) => ({
+      text: [...paragraph.matchAll(/<a:t\b[^>]*>([\s\S]*?)<\/a:t>/giu)]
+        .map((match) => decodeXml(match[1]).trim())
+        .filter(Boolean)
+        .join('')
+        .trim(),
+      size: regexParagraphSize(paragraph),
+    }))
+    .filter((paragraph) => paragraph.text);
+}
+
+/**
+ * @param {Element} paragraph
+ * @returns {number}
+ */
+function domParagraphSize(paragraph) {
+  const sizes = [...paragraph.getElementsByTagNameNS('*', 'rPr')]
+    .map((node) => Number(node.getAttribute('sz')))
+    .filter((size) => Number.isFinite(size) && size > 0);
+  return sizes.length > 0 ? Math.max(...sizes) : 0;
+}
+
+/**
+ * @param {string} xml
+ * @returns {Array<{ text: string, size: number }>}
+ */
+function slideParagraphs(xml) {
   if (typeof DOMParser === 'undefined') {
-    return regexTextLines(xml);
+    return regexSlideParagraphs(xml);
   }
 
   const document = new DOMParser().parseFromString(xml, 'application/xml');
   if (document.getElementsByTagName('parsererror').length > 0) {
-    return regexTextLines(xml);
+    return regexSlideParagraphs(xml);
   }
 
-  const paragraphs = [...document.getElementsByTagNameNS('*', 'p')];
-  const lines = paragraphs
-    .map((paragraph) =>
-      [...paragraph.getElementsByTagNameNS('*', 't')]
+  const paragraphs = [...document.getElementsByTagNameNS('*', 'p')]
+    .map((paragraph) => ({
+      text: [...paragraph.getElementsByTagNameNS('*', 't')]
         .map((node) => node.textContent?.trim() ?? '')
         .filter(Boolean)
-        .join(''),
-    )
-    .map((line) => line.trim())
-    .filter(Boolean);
+        .join('')
+        .trim(),
+      size: domParagraphSize(paragraph),
+    }))
+    .filter((paragraph) => paragraph.text);
 
-  if (lines.length > 0) {
-    return lines;
+  if (paragraphs.length > 0) {
+    return paragraphs;
   }
 
   const runs = [...document.getElementsByTagNameNS('*', 't')]
     .map((node) => node.textContent?.trim() ?? '')
     .filter(Boolean);
-
-  return runs.length > 0 ? runs : regexTextLines(xml);
+  return runs.length > 0
+    ? runs.map((text) => ({ text, size: 0 }))
+    : regexSlideParagraphs(xml);
 }
 
 /**
- * @param {string[]} lines
+ * Pick the largest visual text block as the slide title. This handles decks
+ * without title placeholders where the first paragraph is a presenter line.
+ *
+ * @param {Array<{ text: string, size: number }>} paragraphs
  * @param {number} index
  * @returns {{ title: string, body: string[] }}
  */
-function slideTitle(lines, index) {
-  const first = lines[0] ?? '';
-  const wordCount = first.split(/\s+/u).filter(Boolean).length;
-  const usable =
-    first.length > 0 &&
-    first.length <= 80 &&
-    wordCount <= 12 &&
-    !/[.!?]$/u.test(first);
+function slideTitle(paragraphs, index) {
+  const fallback = paragraphs[0]?.text ?? '';
+  const fallbackUsable = usableTitleLine(fallback);
+  const maxSize = Math.max(0, ...paragraphs.map((paragraph) => paragraph.size));
+  const candidates = paragraphs
+    .map((paragraph, paragraphIndex) => ({ ...paragraph, paragraphIndex }))
+    .filter(
+      (paragraph) =>
+        paragraph.size > 0 &&
+        paragraph.size >= maxSize * 0.65 &&
+        !PRESENTER_LINE.test(paragraph.text) &&
+        usableTitleLine(paragraph.text),
+    );
 
+  let chosen = [];
+  if (candidates.length > 0) {
+    const first = candidates[0];
+    chosen = [first];
+    for (let paragraphIndex = first.paragraphIndex + 1; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
+      const paragraph = paragraphs[paragraphIndex];
+      if (
+        chosen.length >= 2 ||
+        paragraph.size < maxSize * 0.75 ||
+        PRESENTER_LINE.test(paragraph.text) ||
+        wordCount(paragraph.text) > 3 ||
+        !usableTitleLine(paragraph.text)
+      ) {
+        break;
+      }
+      chosen.push({ ...paragraph, paragraphIndex });
+    }
+  }
+
+  if (chosen.length === 0) {
+    return {
+      title: fallbackUsable ? fallback : `Slide ${index + 1}`,
+      body: fallbackUsable ? paragraphs.slice(1).map((paragraph) => paragraph.text) : paragraphs.map((paragraph) => paragraph.text),
+    };
+  }
+
+  const chosenIndexes = new Set(chosen.map((paragraph) => paragraph.paragraphIndex));
   return {
-    title: usable ? first : `Slide ${index + 1}`,
-    body: usable ? lines.slice(1) : lines,
+    title: chosen.map((paragraph) => paragraph.text).join(' ').trim(),
+    body: paragraphs
+      .filter((_paragraph, paragraphIndex) => !chosenIndexes.has(paragraphIndex))
+      .map((paragraph) => paragraph.text),
   };
 }
 
@@ -237,7 +323,7 @@ export async function parsePptx(blob) {
       throw mapPptxError(error);
     }
 
-    const { title, body } = slideTitle(slideTextLines(xml), index);
+    const { title, body } = slideTitle(slideParagraphs(xml), index);
     let images;
     try {
       images = await slideImages(zip, path);

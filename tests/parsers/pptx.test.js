@@ -61,6 +61,25 @@ describe('PPTX parser', () => {
     expect(result.parsedText).toContain('Slide 2: Genetics');
   });
 
+  it('uses the largest text block as the title when a presenter line comes first', async () => {
+    const file = await makePptx([
+      {
+        lines: [
+          { text: 'Presented by Elsie G. Cabalsa', size: 600 },
+          { text: 'System', size: 15000 },
+          { text: 'Model', size: 14000 },
+          { text: 'Module 2', size: 3341 },
+        ],
+      },
+    ]);
+    const result = await parsePptx(file);
+
+    expect(result.slides[0].title).toBe('System Model');
+    expect(result.slides[0].text).toContain('Presented by Elsie G. Cabalsa');
+    expect(result.slides[0].text).toContain('Module 2');
+    expect(result.slides[0].text).not.toContain('System\nModel');
+  });
+
   it('feeds slide titles and text into the quiz engine', async () => {
     const result = await parsePptx(await pptxFixture());
     const quiz = generateQuiz(result, {

@@ -140,7 +140,8 @@ describe('lesson content exclusions', () => {
     expect(containsExcludedContent('What does the Gospel Reading say?')).toBe(true);
     expect(containsExcludedContent('Which term is described by: "Prepared by Dr. Ruiz"?')).toBe(true);
     expect(containsExcludedContent('What is Figure 3?')).toBe(true);
-    expect(containsExcludedContent('What is asked under Questions?')).toBe(true);
+    expect(containsExcludedContent('Questions?')).toBe(true);
+    expect(containsExcludedContent('What are If the Answer to Any of These Questions?')).toBe(false);
     expect(containsExcludedContent('Module 1: Course Title')).toBe(true);
     expect(containsExcludedContent('What is CLO 2?')).toBe(true);
     expect(findExcludedContent('See https://example.com for details')).toContain(
