@@ -13,6 +13,7 @@
     "electron:build": "vite build && electron-builder",
     "build:exe": "vite build && electron-builder --win",
     "test": "vitest run",
+    "quality:real": "node scripts/quality-real.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
   },
