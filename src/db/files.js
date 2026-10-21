@@ -14,6 +14,96 @@ function requestToPromise(request) {
 }
 
 /**
+ * Store or replace the source file for a document.
+ *
+ * @param {{
+ *   docId: string,
+ *   blob: Blob,
+ *   fileName?: string,
+ *   fileType?: string | null,
+ *   mimeType?: string,
+ *   createdDate?: string
+ * }} input
+ * @returns {Promise<{
+ *   docId: string,
+ *   blob: Blob,
+ *   mimeType: string,
+ *   fileName: string,
+ *   fileType: string | null,
+ *   size: number,
+ *   createdDate: string,
+ *   source: 'blob'
+ * }>}
+ */
+export async function saveFile(input) {
+  const { docId, blob, fileName, fileType = null, mimeType, createdDate } = input ?? {};
+
+  if (!docId) {
+    throw new TypeError('saveFile requires a docId');
+  }
+  if (!(blob instanceof Blob)) {
+    throw new TypeError('saveFile requires a Blob');
+  }
+
+  const record = {
+    docId,
+    blob,
+    mimeType: mimeType || blob.type || mimeForFileType(fileType),
+    fileName: fileName || docId,
+    fileType,
+    size: blob.size,
+    createdDate: createdDate || new Date().toISOString(),
+  };
+
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const transaction = db.transaction('files', 'readwrite');
+    transaction.objectStore('files').put(record);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('Failed to save file'));
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error('Save file transaction aborted'));
+  });
+
+  return { ...record, source: 'blob' };
+}
+
+/**
+ * Delete the stored Blob for a document. Legacy inline data is left untouched.
+ *
+ * @param {string} docId
+ * @returns {Promise<boolean>} Whether a file record existed.
+ */
+export async function deleteFile(docId) {
+  if (!docId) {
+    return false;
+  }
+
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('files', 'readwrite');
+    const store = transaction.objectStore('files');
+    let existed = false;
+
+    const getRequest = store.get(docId);
+    getRequest.onsuccess = () => {
+      existed = Boolean(getRequest.result);
+      if (existed) {
+        store.delete(docId);
+      }
+    };
+    getRequest.onerror = () =>
+      reject(getRequest.error ?? new Error('Failed to read file record'));
+
+    transaction.oncomplete = () => resolve(existed);
+    transaction.onerror = () => reject(transaction.error ?? new Error('Failed to delete file'));
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error('Delete file transaction aborted'));
+  });
+}
+
+/**
  * Load the source file for a document. Migrated records return a Blob from the
  * files store; un-migrated records fall back to the legacy inline data URL.
  *

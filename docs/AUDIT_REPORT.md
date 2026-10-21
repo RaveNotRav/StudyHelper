@@ -548,5 +548,6 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 1 | Done | `src/lib` IDs, Blob/data URL helpers, formatters; 36 lib tests pass (41 total); `npm run build` passes |
 | 2026-10-21 | Task 2 | Done | `src/quiz/scoring` exact/close/wrong matching, empty-answer rejection, safe percentages; 25 scoring tests pass (66 total); `npm run build` passes |
 | 2026-10-21 | Task 3a | Done | DB v3 schema + non-destructive v2 -> v3 migration; base64 retained, `hasFile` set; PDF/PPTX MIME + byte-for-byte Blob checks; malformed data URL logged without crash; reopen has no duplicate files; 6 migration tests pass (72 total); `npm run build` passes |
+| 2026-10-21 | Task 3b | Done | `files.js` Blob save/get/delete with metadata + MIME fallback; legacy data URL and raw-base64 fallback; malformed legacy data logs and returns null; 8 file tests pass (80 total); `npm run build` passes |
 
 **End of report.** Rewrite in progress; see the progress log above.
