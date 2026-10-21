@@ -52,6 +52,109 @@ const PLURAL_IRREGULARS = new Set([
   'phenomena',
 ]);
 
+const COMMON_VERBS = new Set([
+  'allow',
+  'apply',
+  'assemble',
+  'assume',
+  'carry',
+  'catalyze',
+  'check',
+  'contain',
+  'control',
+  'convert',
+  'create',
+  'define',
+  'describe',
+  'enable',
+  'ensure',
+  'help',
+  'hold',
+  'include',
+  'maintain',
+  'measure',
+  'move',
+  'organize',
+  'perform',
+  'print',
+  'process',
+  'produce',
+  'provide',
+  'read',
+  'release',
+  'repeat',
+  'represent',
+  'return',
+  'separate',
+  'share',
+  'solve',
+  'sort',
+  'store',
+  'support',
+  'track',
+  'translate',
+  'use',
+  'write',
+]);
+
+/**
+ * @param {string} word
+ * @returns {string}
+ */
+function baseVerbFor(word) {
+  if (word.endsWith('ies') && word.length > 4) {
+    return `${word.slice(0, -3)}y`;
+  }
+  if (word.endsWith('ing') && word.length > 4) {
+    return word.slice(0, -3);
+  }
+  if (word.endsWith('es') && word.length > 3) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('s') && word.length > 2) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+/**
+ * Classify the grammatical shape of a multiple-choice option.
+ *
+ * @param {unknown} value
+ * @returns {'base' | 'gerund' | 'infinitive' | 'noun' | 'third'}
+ */
+export function choiceShape(value) {
+  const text = normalizeWhitespace(value);
+  if (!text) {
+    return 'noun';
+  }
+
+  const words = text.split(' ');
+  const first = words[0].toLowerCase().replace(/[^a-z-]/gu, '');
+  if (!first) {
+    return 'noun';
+  }
+  if (words[0].toLowerCase() === 'to' && words.length > 1) {
+    return 'infinitive';
+  }
+  if (first.endsWith('ing') && first.length > 4) {
+    const base = first.slice(0, -3);
+    if (COMMON_VERBS.has(base) || COMMON_VERBS.has(`${base}e`)) {
+      return 'gerund';
+    }
+  }
+  if (first.endsWith('s') && !/(?:ss|us|is)$/u.test(first)) {
+    const base = baseVerbFor(first);
+    if (COMMON_VERBS.has(base) || COMMON_VERBS.has(`${base}e`)) {
+      return 'third';
+    }
+  }
+  if (COMMON_VERBS.has(first)) {
+    return 'base';
+  }
+  return 'noun';
+}
+
 /**
  * @param {unknown} value
  * @returns {string}

@@ -16,6 +16,7 @@ import {
   buildMatchmaking,
   buildMultipleChoice,
   buildTrueFalse,
+  choiceShape,
   formatTerm,
   groupByTopic,
   significantWords,
@@ -220,6 +221,8 @@ describe('multipleChoice', () => {
       expect(question.choices).toContain(question.answer);
       expect(question.choices[question.correctIndex]).toBe(question.answer);
       expect(question.topic).toBe(question.source.topic);
+      const answerShape = choiceShape(question.answer);
+      expect(question.choices.every((choice) => choiceShape(choice) === answerShape)).toBe(true);
 
       const forbidden = new Set(significantWords(question.source.term));
       for (const choice of question.choices) {
@@ -246,6 +249,18 @@ describe('multipleChoice', () => {
     expect(question.choices).toContain(question.answer);
     expect(question.answer).toMatch(/tracks|translates|helps|checks|measures/iu);
     expect(question.source.term).toBeTruthy();
+    const answerShape = choiceShape(question.answer);
+    expect(answerShape).toBe('third');
+    expect(question.choices.every((choice) => choiceShape(choice) === answerShape)).toBe(true);
+  });
+
+  it('drops distractors that do not share the answer verb form', () => {
+    const question = buildMultipleChoice(FACTS.cs, { seed: 4, variant: 'purpose' });
+
+    expect(question).not.toBeNull();
+    const answerShape = choiceShape(question.answer);
+    expect(question.choices.every((choice) => choiceShape(choice) === answerShape)).toBe(true);
+    expect(question.choices.some((choice) => /^Creating\b/u.test(choice))).toBe(false);
   });
 
   it('builds a NOT question using three same-topic terms and one cross-topic odd term', () => {
@@ -412,13 +427,10 @@ describe('enumeration', () => {
     expect(question.partialCredit).toBe(true);
   });
 
-  it('falls back to a balanced topic group of key terms', () => {
-    const question = buildEnumeration(FACTS.biology, { seed: 2, count: 4 });
-
-    expect(question).not.toBeNull();
-    expect(question.variant).toBe('topic');
-    expect(question.prompt).toMatch(/^Give the 4 key terms from /u);
-    expect(question.answers).toHaveLength(4);
+  it('returns null when the source does not explicitly enumerate types, levels, or steps', () => {
+    expect(buildEnumeration(FACTS.biology)).toBeNull();
+    expect(buildEnumeration(FACTS.slides)).toBeNull();
+    expect(buildEnumeration(FACTS.pptx)).toBeNull();
   });
 });
 
@@ -447,7 +459,6 @@ describe('determinism and fixture coverage', () => {
     fill_in_blank: (facts) => buildFillBlank(facts, { seed: 99 }),
     identification: (facts) => buildIdentification(facts, { seed: 99 }),
     matchmaking: (facts) => buildMatchmaking(facts, { seed: 99 }),
-    enumeration: (facts) => buildEnumeration(facts, { seed: 99 }),
   };
 
   it('returns identical output for the same seed', () => {
@@ -465,6 +476,7 @@ describe('determinism and fixture coverage', () => {
         }
         expect(builder(facts), `${type} on ${fixtureName}`).not.toBeNull();
       }
+      expect(buildEnumeration(facts), `enumeration on ${fixtureName}`).toBeNull();
     }
   });
 });

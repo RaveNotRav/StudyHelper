@@ -1,6 +1,7 @@
 export {
   BLANK,
   capitalizeFirst,
+  choiceShape,
   formatTerm,
   isPluralTerm,
   sharesSignificantWord,

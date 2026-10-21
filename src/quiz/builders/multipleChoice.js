@@ -2,6 +2,7 @@ import { createRandom } from './random.js';
 import {
   answerVariants,
   capitalizeFirst,
+  choiceShape,
   formatTerm,
   groupByTopic,
   makeQuestionId,
@@ -83,8 +84,12 @@ function buildDefinitionQuestion(definitions, options) {
     return null;
   }
 
+  const answerShape = choiceShape(target.definition);
+  const candidates = group.items.filter(
+    (definition) => choiceShape(definition.definition) === answerShape,
+  );
   const distractors = selectDistractors({
-    candidates: group.items,
+    candidates,
     target,
     count: 3,
     getText: (definition) => definition.definition,
@@ -147,8 +152,10 @@ function buildPurposeQuestion(definitions, options) {
     return null;
   }
 
+  const answerShape = choiceShape(target.purpose);
+  const parallel = usable.filter((definition) => choiceShape(definition.purpose) === answerShape);
   const distractors = selectDistractors({
-    candidates: usable,
+    candidates: parallel,
     target,
     count: 3,
     getText: (definition) => definition.purpose,

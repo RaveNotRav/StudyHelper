@@ -3,6 +3,7 @@ export {
   BLANK,
   answerVariants,
   capitalizeFirst,
+  choiceShape,
   containsAnswer,
   falseStatementFor,
   findAttributeSwap,
