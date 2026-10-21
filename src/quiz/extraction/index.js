@@ -10,6 +10,7 @@ import {
 import { isLikelyHeading, splitIntoUnits } from './text.js';
 
 export {
+  cleanTopic,
   isLikelyHeading,
   isMetadataLine,
   normalizeWhitespace,
@@ -39,6 +40,16 @@ function isUsefulFact(unit) {
     return false;
   }
   if (/=>|^[{}[\]();=<>]+$/u.test(text)) {
+    return false;
+  }
+  if (/https?:|www\./iu.test(text)) {
+    return false;
+  }
+  if (
+    /^(?:example|examples|for example|for instance|as a means|as a way|just|let us|let's|consider|suppose|imagine|to reduce|web section)\b/iu.test(
+      text,
+    )
+  ) {
     return false;
   }
   if (
@@ -74,6 +85,7 @@ function isUsefulFact(unit) {
 export function extractFacts(text) {
   const facts = [];
   const seen = new Set();
+  const seenDefinitionTerms = new Set();
 
   for (const unit of splitIntoUnits(filterLessonText(text))) {
     if (parseEnumeration(unit.text)) {
@@ -91,15 +103,23 @@ export function extractFacts(text) {
       continue;
     }
 
+    const termKey = fact.term?.toLowerCase().replace(/[.!?;:,]+$/u, '').trim();
+    if (fact.kind === 'definition' && termKey && seenDefinitionTerms.has(termKey)) {
+      continue;
+    }
+
     const key =
       fact.kind === 'definition'
-        ? `d:${fact.term.toLowerCase()}::${fact.definition.toLowerCase()}`
+        ? `d:${termKey}::${fact.definition.toLowerCase()}`
         : `f:${fact.statement.toLowerCase().replace(/[.!?]+$/u, '')}`;
 
     if (seen.has(key)) {
       continue;
     }
 
+    if (fact.kind === 'definition' && termKey) {
+      seenDefinitionTerms.add(termKey);
+    }
     seen.add(key);
     facts.push({ ...fact, topic: unit.topic || 'General' });
   }

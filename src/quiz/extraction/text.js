@@ -1,6 +1,71 @@
-const BULLET_PATTERN = /^\s*(?:[•●▪◦‣·*]|[-–—]|\d+[.)])\s+/u;
+const BULLET_GLYPHS = /[•●▪▫◦‣·∙■□◾◽➢➤➔→⇒✓✔❑☐⚬○∗*]/u;
+const BULLET_GLYPHS_ALL = /[•●▪▫◦‣·∙■□◾◽➢➤➔→⇒✓✔❑☐⚬○∗*]/gu;
+const BULLET_PATTERN = /^\s*(?:[-–—]\s+|[oO]\s+|\d+[.)]\s+)/u;
 const SENTENCE_BOUNDARY = /(?<=[.!?])\s+/u;
 const SENTINEL = '\u0000';
+
+const NON_TOPICS = new Set([
+  'agenda',
+  'conclusion',
+  'conclusions',
+  'example',
+  'examples',
+  'introduction',
+  'learning objectives',
+  'learning outcome',
+  'learning outcomes',
+  'learning target',
+  'may include',
+  'outline',
+  'overview',
+  'q&a',
+  'questions',
+  'references',
+  'summary',
+  'table of contents',
+  'thank you',
+  'the architectural model illustrates',
+  'the end',
+]);
+
+const TOPIC_SMALL_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'as',
+  'at',
+  'by',
+  'for',
+  'from',
+  'in',
+  'of',
+  'on',
+  'or',
+  'the',
+  'to',
+  'vs',
+  'with',
+]);
+
+const TOPIC_ACRONYMS = new Set([
+  'ADL',
+  'ADLS',
+  'AI',
+  'API',
+  'ATC',
+  'CIM',
+  'CLO',
+  'MDA',
+  'MVC',
+  'PDF',
+  'PIM',
+  'PSM',
+  'RE',
+  'SRS',
+  'TDD',
+  'TLO',
+  'UML',
+]);
 
 const MONTHS =
   'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
@@ -54,8 +119,18 @@ const STRUCTURAL_LABELS = new Set([
  */
 export function normalizeWhitespace(value) {
   return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/[\u200b-\u200d\ufeff]/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
+}
+
+/**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function hasBullet(value) {
+  return BULLET_GLYPHS.test(value) || BULLET_PATTERN.test(value);
 }
 
 /**
@@ -63,7 +138,68 @@ export function normalizeWhitespace(value) {
  * @returns {string}
  */
 export function stripBullet(line) {
-  return normalizeWhitespace(String(line ?? '').replace(BULLET_PATTERN, ''));
+  const withoutGlyphs = String(line ?? '').replace(BULLET_GLYPHS_ALL, ' ');
+  return normalizeWhitespace(withoutGlyphs.replace(BULLET_PATTERN, ''));
+}
+
+/**
+ * @param {string} value
+ * @returns {string}
+ */
+function titleCaseTopic(value) {
+  const words = value.split(' ');
+  return words
+    .map((word, index) => {
+      if (TOPIC_ACRONYMS.has(word.toUpperCase())) {
+        return word.toUpperCase();
+      }
+      if (index > 0 && TOPIC_SMALL_WORDS.has(word.toLowerCase())) {
+        return word.toLowerCase();
+      }
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
+/**
+ * Normalize a section heading into a display topic and discard structural labels.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function cleanTopic(value) {
+  let topic = stripBullet(normalizeWhitespace(value))
+    .replace(/^slide\s*\d+\s*:\s*/iu, '')
+    .replace(/^\d+(?:\.\d+)*[.)]?\s+/u, '')
+    .replace(/^\d+(?:\.\d+)*[.)]\s*/u, '')
+    .replace(/[.:;]+$/u, '')
+    .trim();
+
+  if (!topic || /[?]$/u.test(topic)) {
+    return '';
+  }
+
+  if (topic.includes('>')) {
+    topic = topic.split('>').pop().trim();
+  }
+
+  topic = topic
+    .replace(/^(?:example|note)\s*:\s*/iu, '')
+    .replace(/^(?:the\s+)?(?:architectural|system)\s+model\s+illustrates$/iu, '')
+    .trim();
+
+  const lower = topic.toLowerCase();
+  if (!topic || NON_TOPICS.has(lower) || /^slide\s*\d+/iu.test(lower)) {
+    return '';
+  }
+
+  const words = topic.match(/[A-Za-z][A-Za-z'-]*/gu) ?? [];
+  const capsWords = words.filter((word) => word.length >= 2 && word === word.toUpperCase());
+  const hasCapsRun = /(?:\b[A-Z]{2,}\b[^A-Za-z]+){2}/u.test(topic);
+  const isAllCaps = words.length > 0 && capsWords.length === words.length;
+  const isMostlyCaps = capsWords.length >= 2 && capsWords.length / words.length >= 0.5;
+
+  return isAllCaps || hasCapsRun || isMostlyCaps ? titleCaseTopic(topic) : topic;
 }
 
 /**
@@ -197,7 +333,7 @@ export function splitIntoUnits(text) {
   let topic = '';
 
   for (const rawLine of lines) {
-    const bullet = BULLET_PATTERN.test(rawLine);
+    const bullet = hasBullet(rawLine);
     const line = stripBullet(rawLine);
 
     if (!line) {
@@ -206,7 +342,10 @@ export function splitIntoUnits(text) {
 
     const slideTitle = line.match(/^slide\s*\d+\s*:\s*(.+)$/iu);
     if (slideTitle) {
-      topic = normalizeWhitespace(slideTitle[1]);
+      const cleaned = cleanTopic(slideTitle[1]);
+      if (cleaned) {
+        topic = cleaned;
+      }
       continue;
     }
 
@@ -215,7 +354,10 @@ export function splitIntoUnits(text) {
     }
 
     if (isLikelyHeading(line)) {
-      topic = line;
+      const cleaned = cleanTopic(line);
+      if (cleaned) {
+        topic = cleaned;
+      }
       continue;
     }
 

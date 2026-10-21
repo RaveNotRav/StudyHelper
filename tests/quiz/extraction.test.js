@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  cleanTopic,
   extractDefinitions,
   extractEnumerations,
   extractFacts,
@@ -86,6 +87,69 @@ describe('definition patterns', () => {
 
     expect(facts).toHaveLength(1);
     expect(facts[0]).toMatchObject({ kind: 'fact', term: null, definition: null });
+  });
+});
+
+describe('real-document definition hardening', () => {
+  it('strips common PDF bullet glyphs and normalizes all-caps topics', () => {
+    const facts = extractFacts(`
+      1.3 REQUIREMENT ENGINEERING
+      ■ Requirements elicitation is an iterative process that can be represented as a spiral of activities.
+      ➢ System requirements are expanded versions of user requirements.
+    `);
+
+    expect(facts).toHaveLength(2);
+    expect(facts[0]).toMatchObject({
+      term: 'Requirements elicitation',
+      topic: 'Requirement Engineering',
+    });
+    expect(facts[1]).toMatchObject({
+      term: 'System requirements',
+      topic: 'Requirement Engineering',
+    });
+    expect(facts.map((fact) => fact.statement).join(' ')).not.toMatch(/[■➢]/u);
+  });
+
+  it('rejects terms that span a sentence and weak adjective definitions', () => {
+    const definitions = extractDefinitions(`
+      System stakeholders include anyone who is affected by the system in some way.
+      The user requirement is quite general.
+      If the answer to any of these questions is no, you should probably not go ahead with the project.
+      Software system requirements are often classified as functional or non-functional requirements:
+    `);
+
+    expect(definitions).toEqual([]);
+  });
+
+  it('repairs duplicated heading terms and repeated colon terms', () => {
+    const definitions = extractDefinitions(`
+      Feasibility studies A feasibility study is a short, focused study that should take place early in the RE process.
+      Ethnography: Ethnography is an observational technique that can be used to understand operational processes.
+    `);
+    const byTerm = new Map(definitions.map((fact) => [fact.term, fact]));
+
+    expect(byTerm.get('Feasibility study')).toBeDefined();
+    expect(byTerm.get('Ethnography')?.definition).toMatch(/^an observational technique/u);
+  });
+
+  it('deduplicates definitions whose terms differ only by case', () => {
+    const definitions = extractDefinitions(`
+      User Requirements: the high-level abstract requirements.
+      User requirements are statements of what services the system should provide.
+    `);
+
+    expect(definitions).toHaveLength(1);
+    expect(definitions[0].definition).toBe('the high-level abstract requirements');
+  });
+
+  it('cleans numbered and structural topic labels', () => {
+    expect(cleanTopic('1.3 REQUIREMENT ENGINEERING')).toBe('Requirement Engineering');
+    expect(cleanTopic('1.4. CONCLUSION:')).toBe('');
+    expect(cleanTopic('SYSTEM MAINTENANCE ENGINEERS:')).toBe('System Maintenance Engineers');
+    expect(cleanTopic('BOX AND LINE Diagrams')).toBe('Box and Line Diagrams');
+    expect(cleanTopic('Types of Non-Functional requirements:')).toBe(
+      'Types of Non-Functional requirements',
+    );
   });
 });
 
