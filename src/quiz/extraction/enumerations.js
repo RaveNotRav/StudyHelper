@@ -1,3 +1,4 @@
+import { filterLessonText } from './exclusions.js';
 import { normalizeWhitespace, splitIntoUnits } from './text.js';
 
 const NUMBER_WORDS = new Map([
@@ -133,7 +134,7 @@ export function extractEnumerations(text) {
   const enumerations = [];
   const seen = new Set();
 
-  for (const unit of splitIntoUnits(text)) {
+  for (const unit of splitIntoUnits(filterLessonText(text))) {
     const enumeration = parseEnumeration(unit.text);
     if (!enumeration) {
       continue;

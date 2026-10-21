@@ -1,5 +1,12 @@
 import { parseDefinition } from './definitions.js';
 import { extractEnumerations, parseEnumeration } from './enumerations.js';
+import {
+  containsExcludedContent,
+  filterLessonText,
+  findExcludedContent,
+  isExcludedLine,
+  isExcludedSectionHeading,
+} from './exclusions.js';
 import { isLikelyHeading, splitIntoUnits } from './text.js';
 
 export {
@@ -10,6 +17,13 @@ export {
   splitSentences,
   stripBullet,
 } from './text.js';
+export {
+  containsExcludedContent,
+  filterLessonText,
+  findExcludedContent,
+  isExcludedLine,
+  isExcludedSectionHeading,
+} from './exclusions.js';
 export { parseDefinition } from './definitions.js';
 export { extractEnumerations, parseEnumeration } from './enumerations.js';
 
@@ -61,7 +75,7 @@ export function extractFacts(text) {
   const facts = [];
   const seen = new Set();
 
-  for (const unit of splitIntoUnits(text)) {
+  for (const unit of splitIntoUnits(filterLessonText(text))) {
     if (parseEnumeration(unit.text)) {
       continue;
     }

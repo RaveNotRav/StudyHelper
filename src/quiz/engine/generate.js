@@ -1,4 +1,4 @@
-import { extractEnumerations, extractFacts } from '../extraction/index.js';
+import { extractEnumerations, extractFacts, filterLessonText } from '../extraction/index.js';
 import { generatePools, QUIZ_TYPES } from './candidates.js';
 import { documentText } from './document.js';
 import { selectQuestions, targetCounts } from './selection.js';
@@ -124,7 +124,7 @@ export function generateQuiz(document, options = {}) {
     });
   }
 
-  const sourceText = documentText(document);
+  const sourceText = filterLessonText(documentText(document));
   if (!sourceText) {
     return buildResult({
       mode,

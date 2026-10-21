@@ -196,7 +196,10 @@ describe('quiz engine', () => {
   it('includes enumeration only when the document explicitly lists items', () => {
     const without = generateQuiz(FIXTURES.biology, { mode: 'mixed', count: 12, seed: 5 });
     const withEnumeration = generateQuiz(
-      `${FIXTURES.biology}\nThe three levels of data abstraction are physical level, logical level, and view level.`,
+      FIXTURES.biology.replace(
+        'Thank you!',
+        'The three levels of data abstraction are physical level, logical level, and view level.\nThank you!',
+      ),
       { mode: 'mixed', count: 12, seed: 5 },
     );
 

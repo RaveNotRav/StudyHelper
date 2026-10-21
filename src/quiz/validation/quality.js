@@ -1,3 +1,4 @@
+import { findExcludedContent } from '../extraction/exclusions.js';
 import { isRecord } from './common.js';
 
 const WEAK_TERM_START = new Set([
@@ -243,6 +244,14 @@ export function findQualityIssues(question) {
     if (PAGE_HEADER.test(entry.text) || SLIDE_HEADER.test(entry.text)) {
       add('page_header', entry.field, 'Text looks like a page, slide, or course header.');
     }
+    const excluded = findExcludedContent(entry.text);
+    if (excluded.length > 0) {
+      add(
+        'excluded_content',
+        entry.field,
+        `Text contains excluded content: ${excluded.join(', ')}.`,
+      );
+    }
   }
 
   for (const term of termValues(question)) {
@@ -254,6 +263,10 @@ export function findQualityIssues(question) {
     }
     if (isAllCapsHeading(term)) {
       add('term_heading', 'term', `Term "${term}" looks like an all-caps heading.`);
+    }
+    const excluded = findExcludedContent(term);
+    if (excluded.length > 0) {
+      add('excluded_content', 'term', `Term contains excluded content: ${excluded.join(', ')}.`);
     }
   }
 
