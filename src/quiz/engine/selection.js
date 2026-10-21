@@ -1,5 +1,9 @@
 import { createRandom } from '../builders/index.js';
-import { normalizeText } from '../validation/index.js';
+import {
+  containsPhrase,
+  exactKey,
+  normalizeText,
+} from '../validation/index.js';
 
 const SELECTION_ORDER = [
   'matchmaking',
@@ -78,39 +82,190 @@ function topicKey(question) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {string} term
+ * @param {string} definition
+ * @param {string} [topic]
+ * @returns {{ key: string, term: string, definition: string }}
+ */
+function makeFact(term, definition, topic = '') {
+  return {
+    key: `${exactKey(topic)}|${exactKey(term)}|${exactKey(definition)}`,
+    term,
+    definition,
+  };
+}
+
+/**
+ * Facts answered or supported by a question.
+ *
+ * @param {object} question
+ * @returns {Array<{ key: string, term: string, definition: string }>}
+ */
+function questionFacts(question) {
+  if (question?.type === 'matchmaking' && Array.isArray(question.items)) {
+    const facts = [];
+    const seen = new Set();
+    for (const item of question.items) {
+      if (!isRecord(item) || typeof item.answer !== 'string' || typeof item.description !== 'string') {
+        continue;
+      }
+      const fact = makeFact(
+        item.answer,
+        item.description,
+        item.topic ?? question.topic,
+      );
+      if (!seen.has(fact.key)) {
+        seen.add(fact.key);
+        facts.push(fact);
+      }
+    }
+    return facts;
+  }
+
+  const source = question?.source;
+  if (
+    isRecord(source) &&
+    typeof source.term === 'string' &&
+    typeof source.definition === 'string'
+  ) {
+    return [
+      makeFact(
+        source.term,
+        source.definition,
+        source.topic ?? question.topic,
+      ),
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * @param {object} question
+ * @param {{ term: string, definition: string }} fact
+ * @returns {boolean}
+ */
+function revealsFact(question, fact) {
+  const text = [question?.prompt, question?.statement]
+    .filter((value) => typeof value === 'string')
+    .join('\n');
+  return containsPhrase(text, fact.term) && containsPhrase(text, fact.definition);
+}
+
+/**
+ * @param {object} question
+ * @param {{
+ *   selected: Set<object>,
+ *   selectedQuestions: object[],
+ *   topicCounts: Map<string, number>,
+ *   factUses: Map<string, number>,
+ *   factObjects: Map<string, object>
+ * }} state
+ * @param {number} maxUses
+ * @returns {boolean}
+ */
+function canSelect(question, state, maxUses) {
+  const facts = questionFacts(question);
+  if (facts.length === 0) {
+    return true;
+  }
+
+  for (const fact of facts) {
+    if ((state.factUses.get(fact.key) ?? 0) >= maxUses) {
+      return false;
+    }
+  }
+
+  for (const usedFact of state.factObjects.values()) {
+    if (revealsFact(question, usedFact)) {
+      return false;
+    }
+  }
+
+  for (const selectedQuestion of state.selectedQuestions) {
+    for (const fact of facts) {
+      if (revealsFact(selectedQuestion, fact)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * @param {object} question
+ * @param {{
+ *   selected: Set<object>,
+ *   selectedQuestions: object[],
+ *   topicCounts: Map<string, number>,
+ *   factUses: Map<string, number>,
+ *   factObjects: Map<string, object>
+ * }} state
+ */
+function markSelected(question, state) {
+  state.selected.add(question);
+  state.selectedQuestions.push(question);
+  const key = topicKey(question);
+  state.topicCounts.set(key, (state.topicCounts.get(key) ?? 0) + 1);
+
+  for (const fact of questionFacts(question)) {
+    state.factUses.set(fact.key, (state.factUses.get(fact.key) ?? 0) + 1);
+    state.factObjects.set(fact.key, fact);
+  }
+}
+
+/**
  * Choose the requested number of questions while keeping topic counts level.
  *
  * @param {object[]} pool
  * @param {number} target
- * @param {Set<object>} selected
- * @param {Map<string, number>} topicCounts
+ * @param {{
+ *   selected: Set<object>,
+ *   selectedQuestions: object[],
+ *   topicCounts: Map<string, number>,
+ *   factUses: Map<string, number>,
+ *   factObjects: Map<string, object>
+ * }} state
  * @param {ReturnType<typeof createRandom>} random
+ * @param {number} maxUses
  * @returns {object[]}
  */
-function pickBalanced(pool, target, selected, topicCounts, random) {
+function pickBalanced(pool, target, state, random, maxUses) {
   if (target <= 0) {
     return [];
   }
 
-  const available = random.shuffle(pool.filter((question) => !selected.has(question)));
+  const available = random.shuffle(pool.filter((question) => !state.selected.has(question)));
   const picked = [];
 
   while (picked.length < target && available.length > 0) {
+    const eligible = available.filter((question) => canSelect(question, state, maxUses));
+    if (eligible.length === 0) {
+      break;
+    }
+
     let bestIndex = 0;
     let bestCount = Number.POSITIVE_INFINITY;
-
-    for (let index = 0; index < available.length; index += 1) {
-      const count = topicCounts.get(topicKey(available[index])) ?? 0;
+    for (let index = 0; index < eligible.length; index += 1) {
+      const count = state.topicCounts.get(topicKey(eligible[index])) ?? 0;
       if (count < bestCount) {
         bestCount = count;
         bestIndex = index;
       }
     }
 
-    const [question] = available.splice(bestIndex, 1);
-    const key = topicKey(question);
-    selected.add(question);
-    topicCounts.set(key, (topicCounts.get(key) ?? 0) + 1);
+    const question = eligible[bestIndex];
+    available.splice(available.indexOf(question), 1);
+    markSelected(question, state);
     picked.push(question);
   }
 
@@ -128,36 +283,47 @@ function pickBalanced(pool, target, selected, topicCounts, random) {
  * @returns {object[]}
  */
 export function selectQuestions(pools, targets, mode, count, seed) {
-  const selected = new Set();
-  const topicCounts = new Map();
+  const state = {
+    selected: new Set(),
+    selectedQuestions: [],
+    topicCounts: new Map(),
+    factUses: new Map(),
+    factObjects: new Map(),
+  };
   const questions = [];
   const random = createRandom(`${seed}:selection`);
+  const fillOrder = mode === 'mixed' ? MIXED_FILL_ORDER : [mode];
 
-  for (const type of SELECTION_ORDER) {
-    const picked = pickBalanced(
-      pools[type] ?? [],
-      targets[type] ?? 0,
-      selected,
-      topicCounts,
-      random,
-    );
-    questions.push(...picked);
+  /**
+   * @param {string[]} order
+   * @param {number} maxUses
+   * @param {(type: string) => number} targetFor
+   */
+  function runPass(order, maxUses, targetFor) {
+    for (const type of order) {
+      const remaining = count - questions.length;
+      if (remaining <= 0) {
+        break;
+      }
+      const target = Math.min(remaining, targetFor(type));
+      if (target <= 0) {
+        continue;
+      }
+      const picked = pickBalanced(
+        pools[type] ?? [],
+        target,
+        state,
+        random,
+        maxUses,
+      );
+      questions.push(...picked);
+    }
   }
 
-  const fillOrder = mode === 'mixed' ? MIXED_FILL_ORDER : [mode];
-  for (const type of fillOrder) {
-    const remaining = count - questions.length;
-    if (remaining <= 0) {
-      break;
-    }
-    const picked = pickBalanced(
-      pools[type] ?? [],
-      remaining,
-      selected,
-      topicCounts,
-      random,
-    );
-    questions.push(...picked);
+  runPass(SELECTION_ORDER, 1, (type) => targets[type] ?? 0);
+  runPass(fillOrder, 1, () => count);
+  if (questions.length < count) {
+    runPass(fillOrder, 2, () => count);
   }
 
   return createRandom(`${seed}:order`).shuffle(questions);

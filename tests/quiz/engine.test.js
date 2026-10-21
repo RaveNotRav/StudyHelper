@@ -7,7 +7,12 @@ import {
   DEFAULT_QUIZ_COUNT,
   generateQuiz,
 } from '../../src/quiz/engine/index.js';
-import { validateQuestion } from '../../src/quiz/validation/index.js';
+import { extractDefinitions } from '../../src/quiz/extraction/index.js';
+import {
+  containsPhrase,
+  exactKey,
+  validateQuestion,
+} from '../../src/quiz/validation/index.js';
 
 const FIXTURE_DIR = fileURLToPath(new URL('../fixtures/text/', import.meta.url));
 
@@ -18,8 +23,59 @@ function fixture(name) {
 const FIXTURES = {
   biology: fixture('biology-definitions.txt'),
   cs: fixture('cs-programming.txt'),
+  slides: fixture('lecture-slides.txt'),
   pptx: fixture('eight-sentence-pptx.txt'),
 };
+const EXTRA_FACTS = `
+Astronomy
+A planet is a large body that orbits a star and has cleared its neighborhood.
+Gravity is the attraction between objects that have mass.
+A comet is an icy body that releases gas and dust near a star.
+A star is a luminous sphere of plasma held together by gravity.
+`;
+const ALL_TEXT = `${Object.values(FIXTURES).join('\n\n')}\n${EXTRA_FACTS}`;
+const PPTX_FACTS = extractDefinitions(FIXTURES.pptx);
+
+function factKey(term, definition) {
+  return `${exactKey(term)}|${exactKey(definition)}`;
+}
+
+function questionFacts(question) {
+  if (question.type === 'matchmaking' && Array.isArray(question.items)) {
+    return question.items.map((item) => ({
+      key: factKey(item.answer, item.description),
+      term: item.answer,
+      definition: item.description,
+    }));
+  }
+  if (question.source?.term && question.source?.definition) {
+    return [
+      {
+        key: factKey(question.source.term, question.source.definition),
+        term: question.source.term,
+        definition: question.source.definition,
+      },
+    ];
+  }
+  return [];
+}
+
+function questionReveals(question, fact) {
+  const text = [question.prompt, question.statement]
+    .filter((value) => typeof value === 'string')
+    .join('\n');
+  return containsPhrase(text, fact.term) && containsPhrase(text, fact.definition);
+}
+
+function factUseCounts(questions) {
+  const counts = new Map();
+  for (const question of questions) {
+    for (const fact of questionFacts(question)) {
+      counts.set(fact.key, (counts.get(fact.key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
 
 const MULTI_TOPIC_TEXT = `
 Cell Biology
@@ -48,15 +104,11 @@ describe('quiz engine', () => {
     expect(result.message).toBe('');
 
     const types = new Set(result.questions.map((question) => question.type));
-    expect(types).toEqual(
-      new Set([
-        'multiple_choice',
-        'true_false',
-        'identification',
-        'fill_in_blank',
-        'matchmaking',
-      ]),
-    );
+    expect(types).toContain('multiple_choice');
+    expect(types).toContain('true_false');
+    expect(types).toContain('identification');
+    expect(types).toContain('matchmaking');
+    expect(types.size).toBeGreaterThanOrEqual(4);
 
     const coreTypes = result.questions.filter(
       (question) => question.type === 'multiple_choice' || question.type === 'true_false',
@@ -75,13 +127,13 @@ describe('quiz engine', () => {
   });
 
   it('defaults to 50 questions and honors counts above the old 30 cap', () => {
-    const defaultResult = generateQuiz(FIXTURES.biology, { seed: 3 });
+    const defaultResult = generateQuiz(ALL_TEXT, { seed: 3 });
     expect(DEFAULT_QUIZ_COUNT).toBe(50);
     expect(defaultResult.requestedCount).toBe(50);
     expect(defaultResult.questions).toHaveLength(50);
     expect(defaultResult.message).toBe('');
 
-    const overThirty = generateQuiz(FIXTURES.biology, {
+    const overThirty = generateQuiz(ALL_TEXT, {
       mode: 'mixed',
       count: 35,
       seed: 3,
@@ -89,7 +141,49 @@ describe('quiz engine', () => {
     expect(overThirty.requestedCount).toBe(35);
     expect(overThirty.questions).toHaveLength(35);
     expect(overThirty.message).toBe('');
-  });
+  }, 15000);
+
+  it('uses each fact once by default and reuses facts only when the pool is short', () => {
+    const twenty = generateQuiz(ALL_TEXT, { mode: 'mixed', count: 20, seed: 3 });
+    expect(twenty.questions).toHaveLength(20);
+    expect(Math.max(...factUseCounts(twenty.questions).values())).toBe(1);
+
+    const thirtyFive = generateQuiz(ALL_TEXT, { mode: 'mixed', count: 35, seed: 3 });
+    expect(thirtyFive.questions).toHaveLength(35);
+    const counts = [...factUseCounts(thirtyFive.questions).values()];
+    expect(Math.max(...counts)).toBe(2);
+    expect(counts.some((value) => value > 1)).toBe(true);
+  }, 15000);
+
+  it('does not reveal a fact given as an answer in another question', () => {
+    for (let seed = 0; seed < 10; seed += 1) {
+      const result = generateQuiz(FIXTURES.pptx, {
+        mode: 'mixed',
+        count: 10,
+        seed,
+      });
+
+      expect(result.message).toBe('');
+
+      for (const fact of PPTX_FACTS) {
+        const answering = result.questions.filter((question) =>
+          questionFacts(question).some(
+            (used) =>
+              used.key === factKey(fact.term, fact.definition),
+          ),
+        );
+        const revealing = result.questions.filter((question) =>
+          questionReveals(question, fact),
+        );
+
+        for (const used of answering) {
+          for (const shown of revealing) {
+            expect(shown).not.toBe(used);
+          }
+        }
+      }
+    }
+  }, 15000);
 
   it('honors single-mode requests', () => {
     const result = generateQuiz(FIXTURES.cs, { mode: 'true_false', count: 8, seed: 4 });

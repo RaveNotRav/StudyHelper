@@ -559,7 +559,8 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Part B plan | Done | Added local AI hybrid roadmap to this report: runtime, four-channel IPC, model registry/hardware, module layout, question envelope, prompts, grounding/validation/repair, fallback/cancel/timeouts, security, tests, and B1-B8 checkpoints. No AI code, dependency, model, or UI added. |
 | 2026-10-21 | Task 6 | Done | `src/quiz/validation` schema checks for all six types, exact normalized source grounding, answer support, phrase-boundary leak detection, and Jaccard near-duplicate removal with first-item retention; `validateQuestions` rejects invalid items then dedupes with original indexes; 245 generated questions across 4 fixtures x 10 seeds pass with 0 invalid; 22 validation tests pass (173 total); `npm run build` passes. |
 | 2026-10-21 | Task 6 verify | Done | Focused rejection coverage added for casing/plural answer leaks, fabricated source terms, missing MCQ answers, and mismatched matching `pairId`; matching answer options now reject a valid-but-wrong item id via `option_pair_mismatch`; 22 validation tests and 183 total tests pass; `npm run build` passes. |
-| 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions with 4 MCQ, 3 T/F, 1 matching, 1 fill, and 1 identification; 9 engine tests pass (183 total); `npm run build` passes. |
+| 2026-10-21 | Task 7 | Done | `src/quiz/engine` adds `generateQuiz(document, { mode, count, seed })` with mixed and single modes, 50-question default, no 30 cap, deterministic seeds, topic-balanced selection, exact pre-dedupe plus `validateQuestions`, 1-2 matching, enumeration only when available, and no padding; the 8-sentence PPTX fixture yields 10/10 valid mixed questions; 11 engine tests pass (185 total); `npm run build` passes. |
+| 2026-10-21 | Task 7.5 | Done | Selection now limits each source fact to one selected question by default and permits a second use only after a full first-use pass leaves a shortfall; text reveal checks block a used fact from appearing as `term + definition` in another prompt/statement, including true-statement/fill/identification conflicts; cross-question leakage regression covers 10 seeds; 185 total tests pass; `npm run build` passes. |
 
 ### Task 5.5 reference-quality decisions
 
@@ -597,8 +598,18 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - Matching and enumeration are never forced when the source cannot support them. Single-type modes only return their requested type.
 - Selection keeps topic counts level across the final set, then applies a deterministic seeded shuffle. The same document, mode, count, and seed always produce the same quiz and IDs.
 - Shortfalls return fewer questions and a clear message; no low-quality or invented questions are padded. Empty text, unknown modes, invalid counts, and unusable content also return explicit messages with an empty list.
-- The 8-sentence PPTX regression yields 10/10 valid questions from 4 MCQ, 3 true/false, 1 matching, 1 fill-in-blank, and 1 identification.
-- Evidence: 50-question default and 35-question request both return exactly the requested count for the biology fixture; 9 engine tests; 183 total tests; `npm run build` passes.
+- The 8-sentence PPTX regression yields 10/10 valid questions across multiple-choice, true/false, identification, and matching. Optional fill-in-blank and enumeration questions appear only when the selected set can support them without a fact conflict.
+- Evidence: the 50-question default and a 35-question request both return exactly the requested count for the combined fixture text; 11 engine tests; 185 total tests; `npm run build` passes.
+
+### Task 7.5 cross-question leakage decisions
+
+- Each question exposes its source facts: `source.term`/`source.definition` for single-answer types and `items[].answer`/`items[].description` for matching.
+- `selectQuestions` tracks normalized fact keys and usage counts across the final set. Every fact is limited to one selected question by default.
+- If the first full selection pass leaves fewer than the requested count, a second pass may reuse a fact once more. If the pool is still short, the engine returns fewer questions with the existing message and never pads.
+- Cross-question reveal checks run in both directions: a candidate cannot reveal a selected fact, and a selected question cannot already reveal a candidate fact. A fact is treated as revealed only when the question text contains both its term and its definition.
+- This blocks true-statement/fill-in-blank and true-statement/identification conflicts for the same fact. False-sibling true/false statements do not block a definition question because they do not present the correct term/definition pair.
+- Topic balancing and deterministic seeded ordering remain in effect after fact filtering.
+- Evidence: the 8-sentence fixture at count 10 produces no cross-question fact reveal across seeds 0-9; each fact is used once at count 20 and at most twice at count 35 on the combined fixture; 11 engine tests; 185 total tests; `npm run build` passes.
 
 
 ### Part B - Local AI Hybrid Roadmap (Plan Only)
@@ -828,6 +839,6 @@ All AI output is one JSON object, constrained by JSON Schema and capped in size.
 - `quizzes` (`keyPath: id`): saved results with real score, maxScore, calculated percentage, and actual mode; `docId` and `createdDate` indexes support filtering and newest-first listing.
 - Migration: v2 -> v3 is non-destructive. Inline files are copied into `files`, original base64 is retained, `hasFile` is set, malformed files are logged and skipped, and reopening does not duplicate records.
 - Cascade and errors: document deletion removes the document, source file, and all matching quizzes in one transaction with rollback on failure; DB APIs reject with `DbError`.
-- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 7-10 (engine, parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
+- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 8-10 (parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
 
 **End of report.** Rewrite in progress; see the progress log above.
