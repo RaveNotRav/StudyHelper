@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  auditLessonText,
   containsExcludedContent,
   filterLessonText,
   findExcludedContent,
@@ -53,6 +54,86 @@ describe('lesson content exclusions', () => {
     expect(filtered).toContain('Requirements Engineering');
     expect(filtered).toContain('Stakeholders describe the services.');
     expect(filtered).not.toMatch(/module\s*1|prepared by|ana ruiz/iu);
+  });
+
+  it('does not treat lesson sentences as excluded section headings', () => {
+    const text = [
+      'Requirements Engineering',
+      'They rely on alternative methods that better fit their workflow.',
+      'activities.',
+      'Example: Air traffic controllers adjust their strategies.',
+      'sources. It retrieves, stores, updates, and deletes data.',
+      'question or a requirements proposal, or by working together on a prototype',
+      'system.',
+      '2030',
+    ].join('\n');
+    const filtered = filterLessonText(text);
+
+    expect(filtered).toContain('activities.');
+    expect(filtered).toContain('sources. It retrieves');
+    expect(filtered).toContain('question or a requirements proposal');
+    expect(filtered).toContain('2030');
+  });
+
+  it('ends an outcomes section at the split Learning Content heading', () => {
+    const filtered = filterLessonText(
+      [
+        'Learning Objectives',
+        'By the end of this lesson, the students',
+        '01 — Define architectural design.',
+        'Learning',
+        'Content',
+        'Architectural design is the critical link between design and requirements.',
+      ].join('\n'),
+    );
+
+    expect(filtered).toContain('Learning\nContent');
+    expect(filtered).toContain('Architectural design is the critical link');
+    expect(filtered).not.toContain('01 — Define');
+  });
+
+  it('keeps citation lines inside a references section', () => {
+    const filtered = filterLessonText(
+      [
+        'References',
+        'Atlee, Proc. Conf. on Future of Software Engineering, IEEE Computer Society.',
+        'Mastering the Requirements Process, 3rd ed. Addison-Wesley.',
+        'Requirements Engineering',
+        'Stakeholders describe the services the system must provide.',
+      ].join('\n'),
+    );
+
+    expect(filtered).toContain('Requirements Engineering');
+    expect(filtered).toContain('Stakeholders describe the services');
+    expect(filtered).not.toMatch(/Atlee|Mastering the Requirements/iu);
+  });
+
+  it('audits categories and does not classify an inline year as a header', () => {
+    const audit = auditLessonText(
+      [
+        'Prepared by: Dr. Ana Ruiz',
+        'Figure 2. A system model',
+        '1.5. REFERENCES:',
+        'Atlee, Proc. Conf. 2007.',
+        'Requirements Engineering',
+        'Published in 2030.',
+      ].join('\n'),
+    );
+
+    expect(audit.lines).toContainEqual({
+      category: 'presenter',
+      line: 1,
+      text: 'Prepared by: Dr. Ana Ruiz',
+    });
+    expect(audit.lines).toContainEqual({
+      category: 'captions',
+      line: 2,
+      text: 'Figure 2. A system model',
+    });
+    expect(audit.sections).toContainEqual(
+      expect.objectContaining({ category: 'references', heading: '1.5. REFERENCES:' }),
+    );
+    expect(audit.lines.some((line) => line.text === 'Published in 2030.')).toBe(false);
   });
 
   it('detects excluded content in question fields and terms', () => {

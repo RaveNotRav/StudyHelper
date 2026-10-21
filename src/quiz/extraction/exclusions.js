@@ -1,7 +1,9 @@
 import { normalizeWhitespace, stripBullet } from './text.js';
 
 const PAGE_NUMBER =
-  /^(?:\d+|page\s*\d+|\d+\s*(?:of|\/)\s*\d+|\d+\s*\|\s*p\s*a\s*g\s*e)$/iu;
+  /^(?:page\s*\d+|\d+\s*(?:of|\/)\s*\d+|\d+\s*\|\s*p\s*a\s*g\s*e)$/iu;
+const CITATION_LINE =
+  /\b(?:19|20)\d{2}\b|\b(?:proc\.|ieee|acm|springer|addison-wesley|ed\.|pp?\.|sommerville|robertson)\b/iu;
 const SCHOOL_HEADER =
   /^(?:cisc[-\s]|computer science department|department of|college of|university of|school of|software engineering\s*\d*\s*-\s*module|module\s*\d+\b.*lecture|lecture\s*\d+\b|course (?:code|title))/iu;
 const PRESENTER_HEADING = /^(?:presented|prepared|submitted|created|authored|compiled)\s+by\b/iu;
@@ -44,6 +46,26 @@ const SECTION_PATTERNS = [
       /^(?:module\s*\d+|university|college|department|school|title slide|cover slide|title|cover)\b/iu,
   },
 ];
+
+const SECTION_CATEGORY = Object.freeze({
+  devotional: 'devotional',
+  references: 'references',
+  'learning outcomes': 'outcomes',
+  'seatwork/instructions': 'seatwork',
+  'closing/agenda': 'cover/closing',
+  'title/cover': 'cover/closing',
+});
+
+export const EXCLUSION_CATEGORIES = Object.freeze([
+  'devotional',
+  'presenter',
+  'header',
+  'outcomes',
+  'references',
+  'seatwork',
+  'cover/closing',
+  'captions',
+]);
 
 const EXCLUDED_CONTENT = [
   {
@@ -117,6 +139,33 @@ function slideTitle(value) {
 }
 
 /**
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isSectionHeading(value) {
+  const title = value.trim();
+  if (!title || /[.,;]$/u.test(title)) {
+    return false;
+  }
+  if (/^(?:clo|tlo)\s*\d+/iu.test(title)) {
+    return true;
+  }
+  const words = title.match(/[a-z][a-z'-]*/giu) ?? [];
+  if (words.length === 0) {
+    return false;
+  }
+  const allCaps = words.every((word) => word === word.toUpperCase());
+  if (words.length > 12) {
+    return allCaps;
+  }
+  if (words.length <= 4) {
+    return /^[A-Z]/u.test(title);
+  }
+  const titleWords = words.filter((word) => /^[A-Z]/u.test(word)).length;
+  return allCaps || titleWords >= Math.ceil(words.length * 0.6);
+}
+
+/**
  * @param {unknown} value
  * @returns {{ label: string, pattern: RegExp } | null}
  */
@@ -125,7 +174,7 @@ function sectionMatch(value) {
     .replace(/^\d+(?:\.\d+)*[.)]?\s*/u, '')
     .replace(/^[-–—]\s*/u, '')
     .trim();
-  if (!title) {
+  if (!title || !isSectionHeading(title)) {
     return null;
   }
   return SECTION_PATTERNS.find((entry) => entry.pattern.test(title)) ?? null;
@@ -141,28 +190,41 @@ export function isExcludedSectionHeading(value) {
 
 /**
  * @param {unknown} value
- * @returns {boolean}
+ * @returns {string | null}
  */
-export function isExcludedLine(value) {
+export function classifyExcludedLine(value) {
   const raw = String(value ?? '');
   const line = lineValue(raw);
   if (!line) {
-    return true;
+    return null;
   }
   const title = slideTitle(line);
-  if (title && sectionMatch(title)) {
-    return true;
+  const section = sectionMatch(title || stripBullet(line));
+  if (section) {
+    return SECTION_CATEGORY[section.label] ?? null;
   }
   const candidate = title || stripBullet(line);
-  return (
-    PAGE_NUMBER.test(candidate) ||
-    SCHOOL_HEADER.test(candidate) ||
-    PRESENTER_HEADING.test(candidate) ||
-    AUTHOR_LABEL.test(candidate) ||
-    PERSON_NAME.test(candidate) ||
-    FIGURE_CAPTION.test(candidate) ||
-    URL_OR_CITATION.test(candidate)
-  );
+  if (PAGE_NUMBER.test(candidate) || SCHOOL_HEADER.test(candidate)) {
+    return 'header';
+  }
+  if (PRESENTER_HEADING.test(candidate) || AUTHOR_LABEL.test(candidate) || PERSON_NAME.test(candidate)) {
+    return 'presenter';
+  }
+  if (FIGURE_CAPTION.test(candidate)) {
+    return 'captions';
+  }
+  if (URL_OR_CITATION.test(candidate)) {
+    return 'references';
+  }
+  return null;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isExcludedLine(value) {
+  return Boolean(classifyExcludedLine(value));
 }
 
 /**
@@ -180,10 +242,13 @@ function looksLikeLessonHeading(value, allowSingleWord = false) {
   if (!candidate || sectionMatch(candidate) || isExcludedLine(line)) {
     return false;
   }
+  if (CITATION_LINE.test(candidate)) {
+    return false;
+  }
   if (/[.!?]$/u.test(candidate)) {
     return false;
   }
-  if (/^\d+(?:\.\d+)*[.)]?\s+\S/u.test(candidate)) {
+  if (/^\d+(?:\.\d+)*[.)]\s+\S/u.test(candidate)) {
     return true;
   }
 
@@ -213,15 +278,24 @@ function isShortHeadingFragment(value) {
 }
 
 /**
- * Remove excluded lines and whole non-lesson sections from source text.
- *
- * @param {unknown} value
+ * @param {string} label
  * @returns {string}
  */
-export function filterLessonText(value) {
+function sectionCategory(label) {
+  return SECTION_CATEGORY[label] ?? 'cover/closing';
+}
+
+/**
+ * @param {unknown} value
+ * @param {boolean} collectAudit
+ * @returns {{ filtered: string, audit: { sections: object[], lines: object[] } | null }}
+ */
+function scanLessonText(value, collectAudit) {
   const lines = String(value ?? '').split(/\r?\n/u);
   const output = [];
+  const audit = collectAudit ? { sections: [], lines: [] } : null;
   let skipping = '';
+  let activeSection = null;
 
   for (let index = 0; index < lines.length; index += 1) {
     const rawLine = lines[index];
@@ -237,6 +311,15 @@ export function filterLessonText(value) {
     const section = sectionMatch(title || stripBullet(line));
     if (section) {
       skipping = section.label;
+      if (audit) {
+        activeSection = {
+          category: sectionCategory(section.label),
+          line: index + 1,
+          heading: line,
+          lines: [],
+        };
+        audit.sections.push(activeSection);
+      }
       continue;
     }
 
@@ -245,26 +328,76 @@ export function filterLessonText(value) {
       const joinedSection = sectionMatch(`${stripBullet(line)} ${stripBullet(nextLine)}`);
       if (joinedSection) {
         skipping = joinedSection.label;
+        if (audit) {
+          activeSection = {
+            category: sectionCategory(joinedSection.label),
+            line: index + 1,
+            heading: `${line} ${nextLine}`,
+            lines: [],
+          };
+          audit.sections.push(activeSection);
+        }
         index += 1;
         continue;
       }
     }
 
     if (skipping) {
-      if (looksLikeLessonHeading(line, skipping === 'closing/agenda')) {
+      const splitLessonHeading =
+        skipping === 'learning outcomes' &&
+        isShortHeadingFragment(line) &&
+        isShortHeadingFragment(nextLine) &&
+        /^learning\s+content$/iu.test(`${stripBullet(line)} ${stripBullet(nextLine)}`);
+      if (splitLessonHeading) {
         skipping = '';
+        activeSection = null;
+        output.push(rawLine, lines[index + 1]);
+        index += 1;
+      } else if (looksLikeLessonHeading(line, skipping === 'closing/agenda')) {
+        skipping = '';
+        activeSection = null;
         output.push(rawLine);
+      } else if (audit && activeSection) {
+        activeSection.lines.push({ line: index + 1, text: line });
       }
       continue;
     }
 
-    if (isExcludedLine(line) || FIGURE_CAPTION.test(stripBullet(line))) {
+    const category = classifyExcludedLine(line);
+    if (category) {
+      if (audit) {
+        audit.lines.push({ category, line: index + 1, text: line });
+      }
       continue;
     }
     output.push(rawLine);
   }
 
-  return output.join('\n').trim();
+  return {
+    filtered: output.join('\n').trim(),
+    audit,
+  };
+}
+
+/**
+ * Remove excluded lines and whole non-lesson sections from source text.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function filterLessonText(value) {
+  return scanLessonText(value, false).filtered;
+}
+
+/**
+ * Audit every excluded section and line in source text.
+ *
+ * @param {unknown} value
+ * @returns {{ filtered: string, sections: object[], lines: object[] }}
+ */
+export function auditLessonText(value) {
+  const { filtered, audit } = scanLessonText(value, true);
+  return { filtered, ...audit };
 }
 
 /**
