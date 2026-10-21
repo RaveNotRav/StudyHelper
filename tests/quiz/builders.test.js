@@ -268,7 +268,7 @@ describe('multipleChoice', () => {
 
     expect(question).not.toBeNull();
     expect(question.variant).toBe('not');
-    expect(question.prompt).toMatch(/^Which of the following is NOT/u);
+    expect(question.prompt).toMatch(/^Which of the following is NOT related to .+\?$/u);
     expect(question.choices).toHaveLength(4);
     expect(question.choices[question.correctIndex]).toBe(question.answer);
 

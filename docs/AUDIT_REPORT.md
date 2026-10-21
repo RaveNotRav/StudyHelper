@@ -516,7 +516,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 5 | `src/quiz/builders` | `multipleChoice`, `trueFalse`, `fillBlank`, `identification`, `matchmaking` only |
 | 5.5 | `src/quiz/builders` | Reference-quality prompts/distractors, topic balancing, enumeration + accepted-answer scoring |
 | B | `src/ai` (planned) | Optional local AI hybrid; plan only, no implementation yet |
-| 6 | `src/quiz/validation` | Schema checks, source grounding, answer-leak detection |
+| 6 | `src/quiz/validation` | Schema checks, source grounding, answer-leak detection, near-duplicate removal |
 | 7 | `src/quiz/engine` + `random` | Mode/count honoring, no 30 cap, seeded RNG, dedupe |
 | 8 | `src/parsers` | PDF/PPTX parsing, Blob output, local PDF worker |
 | 9 | `src/components` | Mode picker, quiz container/results/history, error states |
@@ -557,6 +557,7 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 | 2026-10-21 | Task 5 | Done | Seeded builders for multiple-choice (4 unique choices), true/false (grammatical statements + different-term false source), fill-in-the-blank (`_____`, no answer leak), identification (answer absent, <=8 words), and matchmaking (4-6 pairs with valid pairId mappings); insufficient input returns `null`; 12 builder tests pass (129 total); 1,224 outputs across 4 fixtures x 51 seeds validated with 0 failures; manual sample review done; `npm run build` passes |
 | 2026-10-21 | Task 5.5 | Done | Reference-quality upgrade: topic-aware grouping/balancing; definition/purpose/NOT multiple-choice with grammatical-parallel choice filtering; true/sibling/attribute/negation true-false; source-sentence cloze; natural identification prompts with accepted singular/plural/acronym answers; 5 matching items + 3-4 same-topic distractors; enumeration only from explicit type/level/step lists, with order-insensitive partial credit; accepted-answer and composite scoring (including the interview regression); builder utilities split into modules under 500 lines; 151 tests pass; `npm run build` passes |
 | 2026-10-21 | Part B plan | Done | Added local AI hybrid roadmap to this report: runtime, four-channel IPC, model registry/hardware, module layout, question envelope, prompts, grounding/validation/repair, fallback/cancel/timeouts, security, tests, and B1-B8 checkpoints. No AI code, dependency, model, or UI added. |
+| 2026-10-21 | Task 6 | Done | `src/quiz/validation` schema checks for all six types, exact normalized source grounding, answer support, phrase-boundary leak detection, and Jaccard near-duplicate removal with first-item retention; `validateQuestions` rejects invalid items then dedupes with original indexes; 245 generated questions across 4 fixtures x 10 seeds pass with 0 invalid; 22 validation tests pass (173 total); `npm run build` passes. |
 
 ### Task 5.5 reference-quality decisions
 
@@ -570,6 +571,19 @@ Minified bundle line numbers are physical lines; the file has only 46 lines.
 - Enumeration: only explicit `N types/levels/steps of X` sentences produce questions. The previous topic key-term fallback is disabled; inputs without an explicit list return `null`. Scoring is order-insensitive and awards partial credit.
 - Scoring: accepted-answer arrays, acronym equivalence, singular/plural token-set composites, and enumeration `earned`/`maxScore`. The regression `Closed interviews and open interviews` is accepted for `Closed and Open Interview`.
 - Current limitation: `NOT` multiple-choice requires at least two topics with three terms each; single-topic fixtures do not produce that variant.
+- `NOT` prompt wording is now `Which of the following is NOT related to <Topic>?`.
+
+### Task 6 validation decisions
+
+- Public API: `validateSchema`, `validateGrounding`, `validateLeaks`, `validateQuestion`, `validateQuestions`, `findNearDuplicates`, `removeNearDuplicates`.
+- `validateQuestion(question, { sourceText })` combines schema, leak, and grounding checks. A non-empty `sourceText` is required for grounding.
+- Schema checks are type-specific: four unique MCQ choices with one correct index and matching answer; boolean true/false with `prompt === statement`; exactly one fill blank plus accepted answers; identification accepted answers; enumeration answers/items one-to-one with `partialCredit`; matchmaking item/pair/option integrity and 3-4 distractors.
+- Grounding normalizes case, Unicode quotes/dashes, and whitespace, then requires source anchors (`quote`, `term`, `definition`, `statement`) to appear in the source. Answers must appear in the source; when `source.quote` exists, answers must also appear in that quote.
+- Leak detection uses word-boundary phrase matching, so `Cell` does not match `cellular` or `cells` accidentally. It checks prompts, blanks, matching descriptions, and that exactly one choice matches the answer.
+- Near-duplicate removal uses prompt/answer/content token Jaccard similarity, exact normalized prompt/answer keys, matchmaking item overlap, and strips generic `choose/select ... answer` boilerplate. The first occurrence is kept.
+- `validateQuestions` validates first, rejects invalid items, then dedupes accepted items. Rejections include the original index, reason (`invalid` or `duplicate`), error code, and `duplicateOf` for duplicates. `dedupe: false` returns all schema/grounding/leak-valid questions.
+- Validation is not yet wired into the engine; Task 7 will pass parsed document text and consume the filtered list.
+- Evidence: 245 generated questions across 4 fixtures x 10 seeds accepted with 0 invalid; 22 validation tests; 173 total tests; `npm run build` passes.
 
 
 ### Part B - Local AI Hybrid Roadmap (Plan Only)
@@ -799,6 +813,6 @@ All AI output is one JSON object, constrained by JSON Schema and capped in size.
 - `quizzes` (`keyPath: id`): saved results with real score, maxScore, calculated percentage, and actual mode; `docId` and `createdDate` indexes support filtering and newest-first listing.
 - Migration: v2 -> v3 is non-destructive. Inline files are copied into `files`, original base64 is retained, `hasFile` is set, malformed files are logged and skipped, and reopening does not duplicate records.
 - Cascade and errors: document deletion removes the document, source file, and all matching quizzes in one transaction with rollback on failure; DB APIs reject with `DbError`.
-- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 6-10 (validation, engine, parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
+- Pending: explicit legacy base64 cleanup after cutover, UI wiring to the new DB, Tasks 7-10 (engine, parsers, components, final swap), and approval/implementation of the Part B local AI roadmap.
 
 **End of report.** Rewrite in progress; see the progress log above.

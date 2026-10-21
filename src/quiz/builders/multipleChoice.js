@@ -245,7 +245,7 @@ function buildNotQuestion(definitions, options) {
     id: makeQuestionId('multiple_choice', options.seed, `${odd.term}:not`),
     type: 'multiple_choice',
     variant: 'not',
-    prompt: `Which of the following is NOT a key term from ${formatTerm(topicGroup.topic)}?`,
+    prompt: `Which of the following is NOT related to ${formatTerm(topicGroup.topic)}?`,
     choices: formattedChoices,
     answer,
     acceptedAnswers: answerVariants(answer, odd),
