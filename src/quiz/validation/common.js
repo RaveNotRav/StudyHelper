@@ -5,6 +5,7 @@ export const QUESTION_TYPES = new Set([
   'identification',
   'matchmaking',
   'enumeration',
+  'problem_solving',
 ]);
 
 export const MAX_PROMPT_LENGTH = 1200;

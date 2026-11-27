@@ -33,3 +33,4 @@ export { buildFillBlank } from './fillBlank.js';
 export { buildIdentification } from './identification.js';
 export { buildMatchmaking } from './matchmaking.js';
 export { buildEnumeration } from './enumeration.js';
+export { buildProblemSolving } from './problemSolving.js';

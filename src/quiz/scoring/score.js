@@ -120,7 +120,10 @@ export function scoreQuestion(question, response) {
     return scoreEnumeration(question, response);
   }
 
-  const comparison = compareAnswers(getExpectedAnswers(question), response);
+  const comparison = compareAnswers(getExpectedAnswers(question), response, {
+    type: question?.type,
+    difficulty: question?.difficulty,
+  });
   return {
     questionId: question?.id ?? null,
     index: 0,

@@ -62,7 +62,9 @@ const DEFINITION_END_FRAGMENT =
 const DEFINITION_PATTERNS = [
   /^(?<term>.+?)\s+(?:is|are)\s+(?:defined\s+as|known\s+as)\s+(?<definition>.+)$/iu,
   /^(?<term>.+?)\s+(?:refers?\s+to|means)\s+(?<definition>.+)$/iu,
-  /^(?<term>[^:]{2,80}):\s*(?<definition>.+)$/u,
+  /^(?<term>[^:→–—\n]{2,80})\s*(?:→|->|–|—)\s*(?<definition>.+)$/u,
+  /^(?<term>[^:\n]{2,80}):\s*(?<definition>.+)$/u,
+  /^(?<definition>.+?)\s+(?:is|are)\s+(?:called|termed|known\s+as)\s+(?<term>[A-Za-z0-9\s'-]{2,80})[.!?]?$/iu,
   /^(?<term>.+?)\s+(?:is|are)\s+(?<definition>.+)$/iu,
 ];
 
@@ -98,8 +100,13 @@ function normalizeTerm(value) {
  * @returns {string}
  */
 function normalizeDefinition(value, term) {
-  let definition = normalizeWhitespace(value)
-    .replace(/^["'“”‘’]+|["'“”‘’]+$/gu, '')
+  let raw = normalizeWhitespace(value).replace(/^["'“”‘’]+|["'“”‘’]+$/gu, '').trim();
+  const questionForm = raw.match(/^(?:Do|Does|Are|Is|Can|Could|Should)\s+(?:the\s+)?(.+)\?$/iu);
+  if (questionForm) {
+    raw = `checks whether ${questionForm[1].trim()}`;
+  }
+
+  let definition = raw
     .replace(/^(?:is|are)\s+/iu, '')
     .replace(/^this\s+is\s+(?=(?:the|a|an)\s)/iu, '')
     .replace(/^these\s+are\s+/iu, '')

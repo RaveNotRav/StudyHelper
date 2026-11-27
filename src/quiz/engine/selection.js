@@ -12,12 +12,14 @@ const SELECTION_ORDER = [
   'fill_in_blank',
   'multiple_choice',
   'true_false',
+  'problem_solving',
 ];
 const MIXED_FILL_ORDER = [
   'multiple_choice',
   'true_false',
   'identification',
   'fill_in_blank',
+  'problem_solving',
 ];
 
 /**
@@ -33,12 +35,34 @@ function poolSize(pools, type) {
  * @param {string} mode
  * @param {number} count
  * @param {Record<string, object[]>} pools
+ * @param {object} [options]
  * @returns {Record<string, number>}
  */
-export function targetCounts(mode, count, pools) {
+export function targetCounts(mode, count, pools, options = {}) {
   const targets = Object.fromEntries(SELECTION_ORDER.map((type) => [type, 0]));
   if (mode !== 'mixed') {
     targets[mode] = count;
+    return targets;
+  }
+
+  const isCoreMixed = count === 30 || options.strictCoreMixed;
+  if (isCoreMixed) {
+    const mathPool = poolSize(pools, 'problem_solving');
+    if (mathPool > 0) {
+      targets.problem_solving = Math.min(mathPool, Math.min(4, Math.floor(count * 0.15)));
+    }
+    const remaining = count - targets.problem_solving;
+    const base = Math.floor(remaining / 4);
+    let rem = remaining % 4;
+
+    targets.multiple_choice = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem -= 1;
+    targets.true_false = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem -= 1;
+    targets.fill_in_blank = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem -= 1;
+    targets.identification = base;
+
     return targets;
   }
 
@@ -46,10 +70,12 @@ export function targetCounts(mode, count, pools) {
   const identification = poolSize(pools, 'identification');
   const fill = poolSize(pools, 'fill_in_blank');
   const enumeration = poolSize(pools, 'enumeration');
+  const math = poolSize(pools, 'problem_solving');
 
   targets.matchmaking =
     matching > 0 && count >= 5 ? Math.min(matching, count >= 20 ? 2 : 1) : 0;
   targets.enumeration = enumeration > 0 && count >= 10 ? 1 : 0;
+  targets.problem_solving = math > 0 && count >= 10 ? Math.min(math, 2) : 0;
   targets.identification =
     identification > 0 && count >= 5
       ? Math.min(identification, Math.max(1, Math.round(count * 0.08)))
@@ -64,6 +90,7 @@ export function targetCounts(mode, count, pools) {
     count -
       targets.matchmaking -
       targets.enumeration -
+      targets.problem_solving -
       targets.identification -
       targets.fill_in_blank,
   );
@@ -280,9 +307,10 @@ function pickBalanced(pool, target, state, random, maxUses) {
  * @param {string} mode
  * @param {number} count
  * @param {string} seed
+ * @param {object} [options]
  * @returns {object[]}
  */
-export function selectQuestions(pools, targets, mode, count, seed) {
+export function selectQuestions(pools, targets, mode, count, seed, options = {}) {
   const state = {
     selected: new Set(),
     selectedQuestions: [],
@@ -292,7 +320,14 @@ export function selectQuestions(pools, targets, mode, count, seed) {
   };
   const questions = [];
   const random = createRandom(`${seed}:selection`);
-  const fillOrder = mode === 'mixed' ? MIXED_FILL_ORDER : [mode];
+
+  const isCoreMixed = count === 30 || options.strictCoreMixed;
+  const coreFillOrder = poolSize(pools, 'problem_solving') > 0
+    ? ['multiple_choice', 'true_false', 'fill_in_blank', 'identification', 'problem_solving']
+    : ['multiple_choice', 'true_false', 'fill_in_blank', 'identification'];
+
+  const fillOrder = isCoreMixed ? coreFillOrder : (mode === 'mixed' ? MIXED_FILL_ORDER : [mode]);
+  const selectionOrder = isCoreMixed ? coreFillOrder : SELECTION_ORDER;
 
   /**
    * @param {string[]} order
@@ -320,10 +355,29 @@ export function selectQuestions(pools, targets, mode, count, seed) {
     }
   }
 
-  runPass(SELECTION_ORDER, 1, (type) => targets[type] ?? 0);
-  runPass(fillOrder, 1, () => count);
-  if (questions.length < count) {
-    runPass(fillOrder, 2, () => count);
+  runPass(selectionOrder, 1, (type) => targets[type] ?? 0);
+
+  for (let maxUses = 2; maxUses <= 4; maxUses += 1) {
+    if (questions.length >= count) {
+      break;
+    }
+    const hasUnmetTargets = selectionOrder.some((type) => {
+      const current = questions.filter((q) => q.type === type).length;
+      return current < (targets[type] ?? 0);
+    });
+    if (hasUnmetTargets) {
+      runPass(selectionOrder, maxUses, (type) => {
+        const current = questions.filter((q) => q.type === type).length;
+        return Math.max(0, (targets[type] ?? 0) - current);
+      });
+    }
+  }
+
+  for (let maxUses = 1; maxUses <= 4; maxUses += 1) {
+    if (questions.length >= count) {
+      break;
+    }
+    runPass(fillOrder, maxUses, () => count);
   }
 
   return createRandom(`${seed}:order`).shuffle(questions);

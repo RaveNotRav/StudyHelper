@@ -147,7 +147,7 @@ function validateChoices(question, errors) {
  */
 function validateMultipleChoice(question, errors) {
   const { answer, correctIndex, texts } = validateChoices(question, errors);
-  if (question.variant !== undefined && !['definition', 'purpose', 'not'].includes(question.variant)) {
+  if (question.variant !== undefined && !['definition', 'purpose', 'not', 'term'].includes(question.variant)) {
     errors.push(validationError('unknown_variant', 'variant', 'Unknown multiple-choice variant.'));
   }
   if (answer && correctIndex >= 0 && !texts[correctIndex]) {
@@ -240,6 +240,18 @@ function validateEnumeration(question, errors) {
 }
 
 /**
+ * @param {object} question
+ * @param {Array<object>} errors
+ */
+function validateProblemSolving(question, errors) {
+  requireString(question.answer, 'answer', errors, MAX_ANSWER_LENGTH);
+  requireStringArray(question.acceptedAnswers, 'acceptedAnswers', errors, {
+    minItems: 1,
+    maxItemLength: MAX_ANSWER_LENGTH,
+  });
+}
+
+/**
  * Validate the structural shape and answer invariants of one question.
  *
  * @param {unknown} question
@@ -271,6 +283,9 @@ export function validateSchema(question) {
       break;
     case 'enumeration':
       validateEnumeration(question, errors);
+      break;
+    case 'problem_solving':
+      validateProblemSolving(question, errors);
       break;
     default:
       break;

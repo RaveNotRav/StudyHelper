@@ -1,3 +1,5 @@
+import { evaluate } from 'mathjs';
+
 const MIN_FUZZY_LENGTH = 5;
 const MAX_TYPO_DISTANCE = 1;
 const NUMERIC_ANSWER = /^[+-]?(?:\d+(?:[.,]\d+)?|\.\d+)$/;
@@ -220,12 +222,74 @@ function setsEqual(left, right) {
   return [...left].every((value) => right.has(value));
 }
 
+function normalizeMathString(value) {
+  if (value === null || value === undefined) return '';
+  let str = String(value).trim().replace(/,/g, '');
+  str = str.replace(/([0-9.]+)\s*%/gu, '($1 / 100)');
+  str = str.replace(/\s*[a-zA-Z]+$/gu, '').trim();
+  return str;
+}
+
+function compareMath(expected, received, difficulty = 'medium') {
+  const normExp = normalizeMathString(expected);
+  const normRec = normalizeMathString(received);
+  if (!normExp || !normRec) return null;
+
+  let expVal;
+  let recVal;
+  try {
+    expVal = evaluate(normExp);
+    recVal = evaluate(normRec);
+  } catch {
+    return null;
+  }
+
+  if (
+    typeof expVal !== 'number' ||
+    typeof recVal !== 'number' ||
+    !Number.isFinite(expVal) ||
+    !Number.isFinite(recVal)
+  ) {
+    return null;
+  }
+
+  const tolerance = difficulty === 'easy' ? 0.02 : difficulty === 'hard' ? 0.005 : 0.01;
+  const diff = Math.abs(recVal - expVal);
+  const allowed = Math.abs(expVal) === 0 ? tolerance : tolerance * Math.abs(expVal);
+
+  if (diff <= allowed) {
+    return {
+      correct: true,
+      match: diff === 0 ? 'exact' : 'close',
+      distance: diff,
+      expected: String(expected),
+      received: String(received),
+    };
+  }
+
+  return {
+    correct: false,
+    match: 'wrong',
+    distance: diff,
+    expected: String(expected),
+    received: String(received),
+  };
+}
+
 /**
  * @param {string} expected
  * @param {string} received
+ * @param {object} [options]
  * @returns {AnswerComparison}
  */
-function compareSingle(expected, received) {
+function compareSingle(expected, received, options = {}) {
+  if (options.type === 'problem_solving' || options.math === true) {
+    const mathResult = compareMath(expected, received, options.difficulty);
+    if (mathResult) {
+      return mathResult;
+    }
+  }
+
   const expectedNormalized = normalizeAnswer(expected);
   const receivedNormalized = normalizeAnswer(received);
   const base = {
@@ -281,14 +345,15 @@ function compareSingle(expected, received) {
  *
  * @param {unknown} expected
  * @param {unknown} received
+ * @param {object} [options]
  * @returns {AnswerComparison}
  */
-export function compareAnswers(expected, received) {
+export function compareAnswers(expected, received, options = {}) {
   if (Array.isArray(expected)) {
     let best = null;
 
     for (const candidate of expected) {
-      const comparison = compareSingle(candidate, received);
+      const comparison = compareSingle(candidate, received, options);
       if (comparison.correct) {
         return comparison;
       }
@@ -308,7 +373,7 @@ export function compareAnswers(expected, received) {
     );
   }
 
-  return compareSingle(expected, received);
+  return compareSingle(expected, received, options);
 }
 
 /**

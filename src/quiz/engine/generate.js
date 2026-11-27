@@ -1,4 +1,10 @@
-import { extractEnumerations, extractFacts, filterLessonText } from '../extraction/index.js';
+import {
+  detectQuantitativeLesson,
+  extractEnumerations,
+  extractFacts,
+  extractMathFormulas,
+  filterLessonText,
+} from '../extraction/index.js';
 import { generatePools, QUIZ_TYPES } from './candidates.js';
 import { documentText } from './document.js';
 import { selectQuestions, targetCounts } from './selection.js';
@@ -22,6 +28,9 @@ const MODE_ALIASES = {
   matching: 'matchmaking',
   match: 'matchmaking',
   enumeration: 'enumeration',
+  'problem-solving': 'problem_solving',
+  problemsolving: 'problem_solving',
+  math: 'problem_solving',
 };
 const MODES = new Set(['mixed', ...QUIZ_TYPES]);
 
@@ -54,10 +63,22 @@ function normalizeCount(value) {
 }
 
 /**
+ * @param {unknown} value
+ * @returns {'easy' | 'medium' | 'hard'}
+ */
+function normalizeDifficulty(value) {
+  if (value === 'easy' || value === 'hard') {
+    return value;
+  }
+  return 'medium';
+}
+
+/**
  * @param {{
  *   mode: string | null,
  *   seed: number | string,
  *   requestedCount: number,
+ *   difficulty?: string,
  *   questions: object[],
  *   message: string
  * }} value
@@ -65,6 +86,7 @@ function normalizeCount(value) {
  *   mode: string | null,
  *   seed: number | string,
  *   requestedCount: number,
+ *   difficulty: string,
  *   questions: object[],
  *   totalValidQuestions: number,
  *   message: string
@@ -75,6 +97,7 @@ function buildResult(value) {
     mode: value.mode,
     seed: value.seed,
     requestedCount: value.requestedCount,
+    difficulty: value.difficulty ?? 'medium',
     questions: value.questions,
     totalValidQuestions: value.questions.length,
     message: value.message,
@@ -88,12 +111,14 @@ function buildResult(value) {
  * @param {{
  *   mode?: string,
  *   count?: number,
- *   seed?: number | string
+ *   seed?: number | string,
+ *   difficulty?: 'easy' | 'medium' | 'hard'
  * }} [options]
  * @returns {{
  *   mode: string | null,
  *   seed: number | string,
  *   requestedCount: number,
+ *   difficulty: string,
  *   questions: object[],
  *   totalValidQuestions: number,
  *   message: string
@@ -104,12 +129,14 @@ export function generateQuiz(document, options = {}) {
   const mode = normalizeMode(settings.mode);
   const count = normalizeCount(settings.count);
   const seed = settings.seed ?? DEFAULT_QUIZ_SEED;
+  const difficulty = normalizeDifficulty(settings.difficulty);
 
   if (!mode) {
     return buildResult({
       mode: null,
       seed,
       requestedCount: count ?? 0,
+      difficulty,
       questions: [],
       message: `Unknown quiz mode: ${String(settings.mode)}.`,
     });
@@ -119,6 +146,7 @@ export function generateQuiz(document, options = {}) {
       mode,
       seed,
       requestedCount: 0,
+      difficulty,
       questions: [],
       message: 'Question count must be a positive integer.',
     });
@@ -130,6 +158,7 @@ export function generateQuiz(document, options = {}) {
       mode,
       seed,
       requestedCount: count,
+      difficulty,
       questions: [],
       message: 'No readable text was found in this document.',
     });
@@ -137,33 +166,51 @@ export function generateQuiz(document, options = {}) {
 
   const facts = extractFacts(sourceText);
   const enumerations = extractEnumerations(sourceText);
-  if (facts.length === 0 && enumerations.length === 0) {
+  const hasMath = detectQuantitativeLesson(sourceText);
+  const formulas = hasMath ? extractMathFormulas(sourceText) : [];
+
+  if (facts.length === 0 && enumerations.length === 0 && formulas.length === 0) {
     return buildResult({
       mode,
       seed,
       requestedCount: count,
+      difficulty,
       questions: [],
       message: 'No usable definitions or facts were found in this document.',
     });
   }
 
-  const types = mode === 'mixed' ? QUIZ_TYPES : [mode];
+  const isCoreMixed = mode === 'mixed' && (count === 30 || settings.strictCoreMixed);
+  let types = mode === 'mixed' ? QUIZ_TYPES : [mode];
+  if (isCoreMixed) {
+    types = hasMath
+      ? ['multiple_choice', 'true_false', 'fill_in_blank', 'identification', 'problem_solving']
+      : ['multiple_choice', 'true_false', 'fill_in_blank', 'identification'];
+  }
+
   const pools = generatePools({
     facts,
     enumerations,
+    formulas,
     sourceText,
     seed: String(seed),
     types,
     count,
+    difficulty,
+    singleWordOnly: isCoreMixed || settings.singleWordOnly === true,
   });
-  const targets = targetCounts(mode, count, pools);
-  const questions = selectQuestions(pools, targets, mode, count, String(seed));
+
+  const targets = targetCounts(mode, count, pools, { strictCoreMixed: isCoreMixed });
+  const questions = selectQuestions(pools, targets, mode, count, String(seed), {
+    strictCoreMixed: isCoreMixed,
+  });
 
   if (questions.length === 0) {
     return buildResult({
       mode,
       seed,
       requestedCount: count,
+      difficulty,
       questions,
       message: 'No valid questions could be generated from this document.',
     });
@@ -174,5 +221,5 @@ export function generateQuiz(document, options = {}) {
       ? ''
       : `Generated ${questions.length} of ${count} requested questions. The document did not contain enough unique, validated content for the rest.`;
 
-  return buildResult({ mode, seed, requestedCount: count, questions, message });
+  return buildResult({ mode, seed, requestedCount: count, difficulty, questions, message });
 }

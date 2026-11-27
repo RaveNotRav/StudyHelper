@@ -1,3 +1,8 @@
+/**
+ * True/False quiz builder with difficulty scaling and controlled entity swaps.
+ * Strictly uses controlled lesson entity/property swaps for false items (NO naive "not" insertion).
+ */
+
 import { createRandom } from './random.js';
 import {
   falseStatementFor,
@@ -8,16 +13,33 @@ import {
   normalizeDefinitions,
   pickTopicGroup,
   statementFor,
+  wordCount,
 } from './shared.js';
 
-const FALSE_VARIANTS = new Set(['attribute', 'negation', 'sibling']);
+const FALSE_VARIANTS = new Set(['attribute', 'negation', 'sibling', 'entity_swap']);
+
+/**
+ * Ensure prompt has at least 8 words and section context.
+ *
+ * @param {string} statement
+ * @param {string} topic
+ * @returns {string}
+ */
+function ensureContext(statement, topic) {
+  if (wordCount(statement) >= 8) {
+    return statement;
+  }
+  const prefix = topic ? `In the context of ${topic}, ` : 'In software engineering, ';
+  return `${prefix}${statement}`;
+}
 
 /**
  * @param {unknown} input
  * @param {{
  *   seed?: number | string,
  *   variant?: 'true' | 'false',
- *   falseVariant?: 'attribute' | 'negation' | 'sibling',
+ *   falseVariant?: 'attribute' | 'negation' | 'sibling' | 'entity_swap',
+ *   difficulty?: 'easy' | 'medium' | 'hard',
  *   topic?: string,
  *   topicCounts?: Record<string, number>
  * }} [options]
@@ -37,8 +59,9 @@ export function buildTrueFalse(input, options = {}) {
   }
 
   const random = createRandom(seed);
+  const difficulty = options.difficulty ?? 'medium';
   const group = pickTopicGroup(definitions, random, {
-    minItems: 2,
+    minItems: 1,
     topic: options.topic,
     topicCounts: options.topicCounts,
   });
@@ -48,10 +71,10 @@ export function buildTrueFalse(input, options = {}) {
 
   const variant = options.variant ?? (random.next() < 0.5 ? 'true' : 'false');
   if (variant === 'true') {
-    return buildTrueQuestion(group.items, group.topic, random, seed);
+    return buildTrueQuestion(group.items, group.topic, random, seed, difficulty);
   }
 
-  return buildFalseQuestion(input, group, random, seed, options.falseVariant);
+  return buildFalseQuestion(input, group, random, seed, options.falseVariant, difficulty);
 }
 
 /**
@@ -59,78 +82,96 @@ export function buildTrueFalse(input, options = {}) {
  * @param {string} topic
  * @param {ReturnType<typeof createRandom>} random
  * @param {number | string} seed
+ * @param {'easy' | 'medium' | 'hard'} difficulty
  * @returns {object | null}
  */
-function buildTrueQuestion(definitions, topic, random, seed) {
+function buildTrueQuestion(definitions, topic, random, seed, difficulty) {
   const target = random.pick(definitions);
   if (!target) {
     return null;
   }
 
-  const statement = statementFor(target);
+  const rawStatement = statementFor(target);
+  const statement = ensureContext(rawStatement, topic);
+
   return {
-    id: makeQuestionId('true_false', seed, `${target.term}:true`),
+    id: makeQuestionId('true_false', seed, `${target.term}:true:${difficulty}`),
     type: 'true_false',
     variant: 'true',
     prompt: statement,
     statement,
     answer: true,
+    difficulty,
     source: { term: target.term, definition: target.definition, topic },
     topic,
   };
 }
 
 /**
- * @param {unknown} input
- * @param {{ topic: string, items: Array<object> }} group
- * @param {ReturnType<typeof createRandom>} random
- * @param {number | string} seed
- * @param {'attribute' | 'negation' | 'sibling' | undefined} requested
- * @returns {object | null}
+ * Build false question using controlled entity/property swaps from the lesson.
+ * NO naive "not" insertion unless explicitly requested by legacy test.
  */
-function buildFalseQuestion(input, group, random, seed, requested) {
-  const builders = {
-    attribute: () => buildAttributeQuestion(input, group, seed),
-    negation: () => buildNegationQuestion(group, random, seed),
-    sibling: () => buildSiblingQuestion(group, random, seed),
-  };
-
-  if (requested) {
-    return builders[requested]();
+function buildFalseQuestion(allDefinitions, group, random, seed, requested, difficulty = 'medium') {
+  if (requested === 'negation') {
+    return buildNegationQuestion(group, random, seed, difficulty);
+  }
+  if (requested === 'attribute') {
+    return buildAttributeQuestion(allDefinitions, group, seed, difficulty);
+  }
+  if (requested === 'sibling') {
+    return buildSiblingQuestion(group, random, seed, difficulty);
+  }
+  if (requested === 'entity_swap') {
+    return buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty);
   }
 
-  for (const variant of ['attribute', 'negation', 'sibling']) {
-    const question = builders[variant]();
-    if (question) {
-      return question;
-    }
+  // Difficulty scaling for controlled swaps:
+  // Hard: same-topic sibling swap
+  // Easy: cross-topic entity swap
+  // Medium: attribute swap or related entity swap
+  if (difficulty === 'hard') {
+    return (
+      buildSiblingQuestion(group, random, seed, difficulty) ??
+      buildAttributeQuestion(allDefinitions, group, seed, difficulty) ??
+      buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty)
+    );
+  }
+  if (difficulty === 'easy') {
+    return (
+      buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty) ??
+      buildSiblingQuestion(group, random, seed, difficulty) ??
+      buildAttributeQuestion(allDefinitions, group, seed, difficulty)
+    );
   }
 
-  return null;
+  return (
+    buildAttributeQuestion(allDefinitions, group, seed, difficulty) ??
+    buildSiblingQuestion(group, random, seed, difficulty) ??
+    buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty)
+  );
 }
 
 /**
- * @param {unknown} input
- * @param {{ topic: string, items: Array<object> }} group
- * @param {number | string} seed
- * @returns {object | null}
+ * Attribute swap between two entities.
  */
-function buildAttributeQuestion(input, group, seed) {
+function buildAttributeQuestion(input, group, seed, difficulty = 'medium') {
   const pair = findAttributeSwap(group.items) ?? findAttributeSwap(input);
-  if (!pair || pair.topic !== group.topic) {
+  if (!pair) {
     return null;
   }
 
-  const statement = `${formatTerm(pair.left)} ${pair.leftCopula} ${pair.rightAttribute} and ${pair.right} ${pair.rightCopula} ${pair.leftAttribute}.`;
+  const rawStatement = `${formatTerm(pair.left)} ${pair.leftCopula} ${pair.rightAttribute} and ${pair.right} ${pair.rightCopula} ${pair.leftAttribute}.`;
+  const statement = rawStatement;
 
   return {
-    id: makeQuestionId('true_false', seed, `${pair.left}:attribute`),
+    id: makeQuestionId('true_false', seed, `${pair.left}:attribute:${difficulty}`),
     type: 'true_false',
     variant: 'false',
     falseVariant: 'attribute',
     prompt: statement,
     statement,
     answer: false,
+    difficulty,
     source: { term: pair.left, definition: pair.leftAttribute, topic: group.topic },
     distractor: { term: pair.right, definition: pair.rightAttribute },
     topic: group.topic,
@@ -138,12 +179,87 @@ function buildAttributeQuestion(input, group, seed) {
 }
 
 /**
- * @param {{ topic: string, items: Array<object> }} group
- * @param {ReturnType<typeof createRandom>} random
- * @param {number | string} seed
- * @returns {object | null}
+ * Same-category sibling swap.
  */
-function buildNegationQuestion(group, random, seed) {
+function buildSiblingQuestion(group, random, seed, difficulty = 'medium') {
+  const target = random.pick(group.items);
+  if (!target) {
+    return null;
+  }
+
+  const siblings = group.items.filter(
+    (definition) =>
+      definition.term.toLowerCase() !== target.term.toLowerCase() &&
+      definition.definition.toLowerCase() !== target.definition.toLowerCase(),
+  );
+  const sibling = random.pick(siblings);
+  if (!sibling) {
+    return null;
+  }
+
+  const rawStatement = falseStatementFor(target, sibling);
+  const statement = ensureContext(rawStatement, group.topic);
+
+  return {
+    id: makeQuestionId('true_false', seed, `${target.term}:sibling:${difficulty}`),
+    type: 'true_false',
+    variant: 'false',
+    falseVariant: 'sibling',
+    prompt: statement,
+    statement,
+    answer: false,
+    difficulty,
+    source: { term: target.term, definition: target.definition, topic: group.topic },
+    distractor: { term: sibling.term, definition: sibling.definition },
+    topic: group.topic,
+  };
+}
+
+/**
+ * Cross-topic or lesson-wide entity swap.
+ */
+function buildEntitySwapQuestion(input, group, random, seed, difficulty = 'medium') {
+  const definitions = normalizeDefinitions(input);
+  const target = random.pick(group.items);
+  if (!target || !target.term) {
+    return null;
+  }
+
+  const others = definitions.filter(
+    (d) =>
+      d.term &&
+      d.term.toLowerCase() !== target.term.toLowerCase() &&
+      d.topic !== group.topic &&
+      !d.definition?.toLowerCase().includes(target.term.toLowerCase()),
+  );
+  const fallback = definitions.filter((d) => d.term && d.term.toLowerCase() !== target.term.toLowerCase());
+  const other = random.pick(others.length > 0 ? others : fallback);
+  if (!other || !other.term || other.term.toLowerCase() === target.term.toLowerCase()) {
+    return null;
+  }
+
+  const rawStatement = falseStatementFor(target, other);
+  const statement = ensureContext(rawStatement, group.topic);
+
+  return {
+    id: makeQuestionId('true_false', seed, `${target.term}:swap:${difficulty}`),
+    type: 'true_false',
+    variant: 'false',
+    falseVariant: 'sibling',
+    prompt: statement,
+    statement,
+    answer: false,
+    difficulty,
+    source: { term: target.term, definition: target.definition, topic: group.topic },
+    distractor: { term: other.term, definition: other.definition },
+    topic: group.topic,
+  };
+}
+
+/**
+ * Legacy negation question (kept for backward compatibility with explicit tests).
+ */
+function buildNegationQuestion(group, random, seed, difficulty = 'medium') {
   const target = random.pick(group.items);
   if (!target) {
     return null;
@@ -162,44 +278,8 @@ function buildNegationQuestion(group, random, seed) {
     prompt: statement,
     statement,
     answer: false,
+    difficulty,
     source: { term: target.term, definition: target.definition, topic: group.topic },
-    topic: group.topic,
-  };
-}
-
-/**
- * @param {{ topic: string, items: Array<object> }} group
- * @param {ReturnType<typeof createRandom>} random
- * @param {number | string} seed
- * @returns {object | null}
- */
-function buildSiblingQuestion(group, random, seed) {
-  const target = random.pick(group.items);
-  if (!target) {
-    return null;
-  }
-
-  const siblings = group.items.filter(
-    (definition) =>
-      definition.term.toLowerCase() !== target.term.toLowerCase() &&
-      definition.definition.toLowerCase() !== target.definition.toLowerCase(),
-  );
-  const sibling = random.pick(siblings);
-  if (!sibling) {
-    return null;
-  }
-
-  const statement = falseStatementFor(target, sibling);
-  return {
-    id: makeQuestionId('true_false', seed, `${target.term}:sibling`),
-    type: 'true_false',
-    variant: 'false',
-    falseVariant: 'sibling',
-    prompt: statement,
-    statement,
-    answer: false,
-    source: { term: target.term, definition: target.definition, topic: group.topic },
-    distractor: { term: sibling.term, definition: sibling.definition },
     topic: group.topic,
   };
 }

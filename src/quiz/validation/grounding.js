@@ -66,7 +66,7 @@ function groundSourceObject(question, sourceText, errors) {
  * @param {Array<object>} errors
  */
 function groundAnswers(question, sourceText, errors) {
-  if (question.type === 'true_false') {
+  if (question.type === 'true_false' || question.type === 'problem_solving') {
     return;
   }
 

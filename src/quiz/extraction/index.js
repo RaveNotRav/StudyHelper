@@ -27,6 +27,7 @@ export {
 } from './exclusions.js';
 export { parseDefinition } from './definitions.js';
 export { extractEnumerations, parseEnumeration } from './enumerations.js';
+export { detectQuantitativeLesson, extractMathFormulas } from './math.js';
 
 /**
  * @param {{ text: string, bullet: boolean }} unit

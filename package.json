@@ -14,6 +14,7 @@
     "build:exe": "vite build && electron-builder --win",
     "test": "vitest run",
     "quality:real": "node scripts/quality-real.mjs",
+    "verify:goal": "node scripts/verify-goal.mjs",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
   },
@@ -22,6 +23,7 @@
     "jimp": "^1.6.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.344.0",
+    "mathjs": "^15.3.0",
     "pdfjs-dist": "^6.3.289",
     "png-to-ico": "^2.1.8",
     "rcedit": "^5.0.2",

@@ -1,0 +1,55 @@
+# StudyHelper Goal Contract & Exit Criteria
+
+## 1. Lightweight & Purely Deterministic (No AI/ML Bloat)
+- The entire quiz engine, extraction, generation, and scoring pipelines remain 100% deterministic, rule-based, and offline.
+- No Large Language Models (LLMs), machine learning models, or external neural network weights are bundled or called.
+- Mathematical parsing and problem-solving evaluation are executed using `mathjs` without ever invoking `eval()`.
+
+## 2. Exact Volume (30 Questions) & Always-Mixed Distribution
+- For every real lesson document in `tests/fixtures/real/`, calling `generateQuiz(doc, { count: 30, mode: 'mixed', difficulty })` produces **exactly 30 valid questions** across all three difficulty levels (`easy`, `medium`, `hard`).
+- Every 30-question quiz contains a balanced mix of the 4 core question types:
+  1. `multiple_choice`
+  2. `identification`
+  3. `fill_in_blank`
+  4. `true_false`
+  5. Plus conditional `problem_solving` ONLY when mathematical formulas, equations, or quantitative examples are detected in the lesson.
+- No other question types (such as legacy matchmaking or enumeration) appear in 30-question mixed quizzes.
+- Pure conceptual lessons yield 0 `problem_solving` questions, while quantitative lessons include them in the balanced mix.
+
+## 3. Strict 1-Word Identification Rule
+- Every `identification` question across all difficulty levels MUST have a strictly single-word canonical answer (`answer.trim().split(/\s+/).length === 1`).
+- Canonical answers consist solely of single words or single acronyms (e.g., `MVC`, `SRS`, `Agile`, `Validation`). No multi-word phrases, spaces, or slashes.
+- Multi-word concepts are routed to `multiple_choice`, `fill_in_blank` (blanking a single key word), or `true_false`.
+
+## 4. Difficulty Scaling Within Every Question Type
+- The `difficulty` parameter (`easy`, `medium`, `hard`) scales cognitive complexity *within* every question type:
+  - **Conceptual Types (`multiple_choice`, `identification`, `fill_in_blank`, `true_false`):**
+    - `easy`: Direct recall of fundamental definitions and primary 1-word terms/acronyms; cross-section/cross-topic distractors and statement swaps.
+    - `medium`: Purpose, relationship, and mechanism prompts; functional-role 1-word identification; related-topic distractors and swaps.
+    - `hard`: Nuanced comparisons and distinguishing mechanisms; indirect 1-word identification; fine-grained same-category sibling distractors and entity swaps.
+  - **Conditional `problem_solving`:**
+    - Pure conceptual lessons: 0 `problem_solving` items.
+    - Quantitative/formula lessons:
+      - `easy`: 1-step direct formula substitution with whole numbers.
+      - `medium`: Multi-variable substitution or unit conversion.
+      - `hard`: Reverse algebraic variable solving or 2-step chained formulas.
+
+## 5. Strictly Lesson-Grounded Answer Checking (`src/quiz/scoring/`)
+- Conceptual answers are validated strictly against canonical terms, accepted aliases, and text extracted from the lesson with source attribution. No external general knowledge is accepted.
+- Problem-solving and numeric answers are evaluated via `mathjs`, supporting:
+  - Numeric equivalence (e.g., `0.5` == `1/2`, `50%` == `0.5`, `1,000` == `1000`).
+  - Unit normalization and stripped whitespace.
+  - Difficulty-based numeric tolerance:
+    - `easy`: ±2%
+    - `medium`: ±1%
+    - `hard`: ±0.5%
+
+## 6. Quality & Health Gates
+- Full test suite (`npm test -- --run`) passes 100% with zero regressions, covering 1-word identification, difficulty scaling, math extraction/solving, and lesson-grounded scoring.
+- Production build (`npm run build`) succeeds with zero errors.
+- Real-document quality audit (`npm run quality:real` and `npm run verify:goal`) achieves **>= 98% clean** questions across 30 questions per real file:
+  - Zero `short_prompt` (< 8 words or missing topic/section context).
+  - Zero answer leaks in prompt text.
+  - All `multiple_choice` items provide 4 distinct, parallel-structure, lesson-sourced options.
+  - All `false` items in `true_false` use controlled entity/property swaps from the lesson (no naive `"not"` insertions).
+  - Zero hardcoded file-specific rules or overfitting to fixture names.

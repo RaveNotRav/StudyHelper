@@ -4,6 +4,7 @@ import {
   buildIdentification,
   buildMatchmaking,
   buildMultipleChoice,
+  buildProblemSolving,
   buildTrueFalse,
 } from '../builders/index.js';
 import {
@@ -20,11 +21,11 @@ export const QUIZ_TYPES = [
   'identification',
   'matchmaking',
   'enumeration',
+  'problem_solving',
 ];
 
-const MC_VARIANTS = ['definition', 'purpose'];
-const ID_VARIANTS = ['cloze', 'what-do-you-call', 'description'];
-const FALSE_VARIANTS = ['attribute', 'negation', 'sibling'];
+const MC_VARIANTS = ['term', 'definition', 'purpose'];
+const ID_VARIANTS = ['description', 'what-do-you-call', 'cloze'];
 
 /**
  * @param {Array<object>} items
@@ -54,17 +55,25 @@ function uniqueTopics(items) {
  * @param {string} type
  * @param {Array<object>} facts
  * @param {Array<object>} enumerations
- * @param {{ seed: string, topic?: string, attempt: number }} options
+ * @param {Array<object>} formulas
+ * @param {{
+ *   seed: string,
+ *   topic?: string,
+ *   attempt: number,
+ *   difficulty?: 'easy' | 'medium' | 'hard',
+ *   singleWordOnly?: boolean
+ * }} options
  * @returns {object | null}
  */
-function buildCandidate(type, facts, enumerations, options) {
-  const { seed, topic, attempt } = options;
+function buildCandidate(type, facts, enumerations, formulas, options) {
+  const { seed, topic, attempt, difficulty = 'medium', singleWordOnly = true } = options;
 
   switch (type) {
     case 'multiple_choice':
       return buildMultipleChoice(facts, {
         seed,
         topic,
+        difficulty,
         variant: MC_VARIANTS[attempt % MC_VARIANTS.length],
       });
     case 'true_false': {
@@ -73,23 +82,25 @@ function buildCandidate(type, facts, enumerations, options) {
         seed,
         topic,
         variant,
-        ...(variant === 'false'
-          ? { falseVariant: FALSE_VARIANTS[Math.floor(attempt / 2) % FALSE_VARIANTS.length] }
-          : {}),
+        difficulty,
       });
     }
     case 'fill_in_blank':
-      return buildFillBlank(facts, { seed, topic });
+      return buildFillBlank(facts, { seed, topic, difficulty });
     case 'identification':
       return buildIdentification(facts, {
         seed,
         topic,
+        difficulty,
+        singleWordOnly,
         promptVariant: ID_VARIANTS[attempt % ID_VARIANTS.length],
       });
     case 'matchmaking':
       return buildMatchmaking(facts, { seed, topic });
     case 'enumeration':
       return buildEnumeration(enumerations, { seed, topic });
+    case 'problem_solving':
+      return buildProblemSolving(formulas, { seed, topic, difficulty });
     default:
       return null;
   }
@@ -101,38 +112,59 @@ function buildCandidate(type, facts, enumerations, options) {
  * @param {{
  *   facts: Array<object>,
  *   enumerations: Array<object>,
+ *   formulas?: Array<object>,
  *   sourceText: string,
  *   seed: string,
  *   types: string[],
- *   count: number
+ *   count: number,
+ *   difficulty?: 'easy' | 'medium' | 'hard',
+ *   singleWordOnly?: boolean
  * }} options
  * @returns {Record<string, object[]>}
  */
 export function generatePools(options) {
-  const { facts, enumerations, sourceText, seed, types, count } = options;
+  const {
+    facts,
+    enumerations,
+    formulas = [],
+    sourceText,
+    seed,
+    types,
+    count,
+    difficulty = 'medium',
+    singleWordOnly = true,
+  } = options;
   const pools = {};
 
   for (const type of types) {
-    const sourceItems = type === 'enumeration' ? enumerations : facts;
-    if (sourceItems.length === 0) {
+    let sourceItems = facts;
+    if (type === 'enumeration') {
+      sourceItems = enumerations;
+    } else if (type === 'problem_solving') {
+      sourceItems = formulas;
+    }
+
+    if (!sourceItems || sourceItems.length === 0) {
       pools[type] = [];
       continue;
     }
 
     const topics = uniqueTopics(sourceItems);
     const attempts = Math.min(
-      320,
-      Math.max(24, count * 3 + topics.length * 8),
+      420,
+      Math.max(36, count * 4 + topics.length * 10),
     );
     const candidates = [];
     const seen = new Set();
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const topic = topics.length > 0 ? topics[attempt % topics.length] : undefined;
-      const candidate = buildCandidate(type, facts, enumerations, {
+      const candidate = buildCandidate(type, facts, enumerations, formulas, {
         seed: `${seed}:${type}:${attempt}`,
         topic,
         attempt,
+        difficulty,
+        singleWordOnly,
       });
       if (!candidate) {
         continue;
