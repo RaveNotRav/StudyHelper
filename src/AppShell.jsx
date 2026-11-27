@@ -1,0 +1,242 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { deleteDocument, listDocuments, saveDocument } from './db/documents.js';
+import { saveFile } from './db/files.js';
+import { listQuizResults, saveQuizResult } from './db/quizzes.js';
+import { createDocumentId } from './lib/ids.js';
+import { parseFile } from './parsers/index.js';
+import { extensionOf, baseName } from './parsers/common.js';
+import { generateQuiz } from './quiz/engine/index.js';
+import { detectQuantitativeLesson } from './quiz/extraction/index.js';
+import { scoreQuiz } from './quiz/scoring/index.js';
+import { Header } from './components/Header.jsx';
+import { LibraryView } from './components/LibraryView.jsx';
+import { QuizConfigModal } from './components/QuizConfigModal.jsx';
+import { QuizRunner } from './components/QuizRunner.jsx';
+import { ResultsView } from './components/ResultsView.jsx';
+import { HistoryView } from './components/HistoryView.jsx';
+
+/**
+ * Main StudyHelper application shell wiring React UI to IndexedDB,
+ * document parsers, deterministic quiz engine, and scoring modules.
+ */
+export function AppShell() {
+  const [theme, setTheme] = useState('light');
+  const [activeView, setActiveView] = useState('library');
+  const [documents, setDocuments] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [configDocIds, setConfigDocIds] = useState([]);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState(null);
+  const [activeQuiz, setActiveQuiz] = useState(null);
+  const [answers, setAnswers] = useState({});
+  const [scoredResult, setScoredResult] = useState(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
+
+  const refreshData = useCallback(async () => {
+    const [docs, quizzes] = await Promise.all([listDocuments(), listQuizResults()]);
+    setDocuments(docs);
+    setHistory(quizzes);
+  }, []);
+
+  useEffect(() => {
+    refreshData().catch((err) => {
+      setUploadError(err?.message || 'Failed to load saved library.');
+    });
+  }, [refreshData]);
+
+  const handleUploadFiles = async (fileList) => {
+    setUploading(true);
+    setUploadError(null);
+    try {
+      for (const file of Array.from(fileList)) {
+        const parsed = await parseFile(file);
+        const docId = createDocumentId();
+        const ext = extensionOf(file.name) || 'txt';
+        const title = baseName(file.name) || file.name || 'Untitled Lesson';
+        const hasMath = detectQuantitativeLesson(parsed.parsedText);
+
+        await saveDocument({
+          id: docId,
+          title,
+          fileName: file.name,
+          fileType: ext,
+          fileSize: file.size || parsed.blob?.size || 0,
+          pageCount: parsed.pageCount || 1,
+          slideCount: Array.isArray(parsed.slides) ? parsed.slides.length : 0,
+          parsedText: parsed.parsedText,
+          slides: parsed.slides || [],
+          hasMath,
+          uploadDate: new Date().toISOString(),
+        });
+
+        await saveFile({
+          docId,
+          blob: parsed.blob,
+          fileName: file.name,
+          fileType: ext,
+        });
+      }
+      await refreshData();
+    } catch (err) {
+      setUploadError(err?.message || 'Could not parse uploaded file.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDocument = async (docId) => {
+    await deleteDocument(docId);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(docId);
+      return next;
+    });
+    await refreshData();
+  };
+
+  const handleToggleSelect = (docId) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) {
+        next.delete(docId);
+      } else {
+        next.add(docId);
+      }
+      return next;
+    });
+  };
+
+  const openConfigForIds = (ids) => {
+    setConfigDocIds(ids);
+    setConfigOpen(true);
+  };
+
+  const handleGenerateQuiz = ({ difficulty, count, mode }) => {
+    const selectedDocs = documents.filter((d) => configDocIds.includes(d.id));
+    if (selectedDocs.length === 0) return;
+
+    const combinedText = selectedDocs
+      .map((d) => d.parsedText || '')
+      .filter(Boolean)
+      .join('\n\n');
+
+    const quizInput =
+      selectedDocs.length === 1 ? selectedDocs[0] : { parsedText: combinedText };
+
+    const generated = generateQuiz(quizInput, {
+      mode,
+      count,
+      difficulty,
+      seed: Date.now(),
+    });
+
+    setActiveQuiz({
+      ...generated,
+      docIds: selectedDocs.map((d) => d.id),
+      docTitle: selectedDocs.map((d) => d.title).join(' + '),
+    });
+    setAnswers({});
+    setScoredResult(null);
+    setConfigOpen(false);
+    setActiveView('quiz');
+  };
+
+  const handleAnswerChange = (questionId, value) => {
+    setAnswers((prev) => ({ ...prev, [questionId]: value }));
+  };
+
+  const handleSubmitQuiz = async () => {
+    if (!activeQuiz) return;
+    const orderedResponses = activeQuiz.questions.map((q) => answers[q.id]);
+    const scored = scoreQuiz(activeQuiz.questions, orderedResponses);
+    setScoredResult(scored);
+    setActiveView('results');
+
+    const primaryDocId = activeQuiz.docIds?.[0];
+    if (primaryDocId) {
+      await saveQuizResult({
+        docId: primaryDocId,
+        docTitle: activeQuiz.docTitle,
+        mode: activeQuiz.mode || 'mixed',
+        difficulty: activeQuiz.difficulty || 'medium',
+        score: scored.correct,
+        maxScore: scored.total,
+      });
+      await refreshData();
+    }
+  };
+
+  const configDocuments = documents.filter((d) => configDocIds.includes(d.id));
+
+  return (
+    <div className="app-container">
+      <Header
+        activeView={activeView}
+        onNavigate={setActiveView}
+        documentCount={documents.length}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        quizActive={Boolean(activeQuiz)}
+      />
+
+      <main className="main-content">
+        {activeView === 'library' && (
+          <LibraryView
+            documents={documents}
+            selectedIds={selectedIds}
+            onToggleSelect={handleToggleSelect}
+            onUploadFiles={handleUploadFiles}
+            onDeleteDocument={handleDeleteDocument}
+            onStartSingleQuiz={(id) => openConfigForIds([id])}
+            onOpenSelectedQuizConfig={() => openConfigForIds([...selectedIds])}
+            uploading={uploading}
+            error={uploadError}
+          />
+        )}
+
+        {activeView === 'quiz' && activeQuiz && (
+          <QuizRunner
+            quiz={activeQuiz}
+            answers={answers}
+            onAnswerChange={handleAnswerChange}
+            onSubmit={handleSubmitQuiz}
+            onExit={() => {
+              setActiveQuiz(null);
+              setActiveView('library');
+            }}
+          />
+        )}
+
+        {activeView === 'results' && activeQuiz && scoredResult && (
+          <ResultsView
+            quiz={activeQuiz}
+            scored={scoredResult}
+            onBackToLibrary={() => {
+              setActiveQuiz(null);
+              setActiveView('library');
+            }}
+            onRetryQuiz={() => {
+              setConfigOpen(true);
+            }}
+          />
+        )}
+
+        {activeView === 'history' && (
+          <HistoryView history={history} documents={documents} />
+        )}
+      </main>
+
+      <QuizConfigModal
+        open={configOpen}
+        selectedDocuments={configDocuments}
+        onClose={() => setConfigOpen(false)}
+        onGenerate={handleGenerateQuiz}
+      />
+    </div>
+  );
+}
