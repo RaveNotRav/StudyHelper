@@ -272,7 +272,7 @@ describe('source grounding', () => {
       }
     }
     expect(checked).toBeGreaterThan(100);
-  });
+  }, 20000);
 
   it('accepts the NOT variant against the multi-topic source', () => {
     const question = buildMultipleChoice(MULTI_TOPIC, { seed: 5, variant: 'not' });

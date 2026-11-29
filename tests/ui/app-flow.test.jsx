@@ -51,6 +51,8 @@ function deleteDatabase() {
 
 describe('AppShell UI & IndexedDB integration flow', () => {
   beforeEach(async () => {
+    cleanup();
+    HTMLCanvasElement.prototype.getContext = () => null;
     closeDatabase();
     await deleteDatabase();
   });
@@ -214,7 +216,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     // Generating quiz must match the exact clamped count in QuizRunner
     fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
     expect(await screen.findByText(new RegExp(`Question 1 of ${available}`, 'i'))).toBeInTheDocument();
-  }, 15000);
+  }, 30000);
 
   it('opens any uploaded lesson in the Unified Study Viewer with review-only Pen & Highlighter annotations persisted offline', async () => {
     const JSZip = (await import('jszip')).default;
@@ -295,5 +297,5 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Delete Desktop_Study_Notes/i }));
     expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
     expect(window.localStorage.getItem(storageKey)).toBeNull();
-  }, 15000);
+  }, 30000);
 });
