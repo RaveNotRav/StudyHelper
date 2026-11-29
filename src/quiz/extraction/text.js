@@ -281,8 +281,12 @@ export function cleanTopic(value) {
     .trim();
 
   const lower = topic.toLowerCase();
+  const alphaCount = (topic.match(/[A-Za-z]/gu) ?? []).length;
   if (
     !topic ||
+    alphaCount < 2 ||
+    /^\d+(?:\s*[-–—]\s*\d+)?%?/u.test(topic) ||
+    /:[^:\n]*,/u.test(topic) ||
     NON_TOPICS.has(lower) ||
     /^slide\s*\d+/iu.test(lower) ||
     /^(?:it|this|that|these|those|they|we|you)\s+(?:is|are|was|were|can|will|has|have)\b/iu.test(

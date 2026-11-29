@@ -17,7 +17,7 @@ export const SCRIPTURE_CITATION =
 export const PSEUDOCODE_MARKER =
   /\bStep\s+\d+\s*:|\bDeclare\s+variables\b|\bRead\s+values\b|\bAssign\s+the\s+result\b/iu;
 
-const BLOCKED_TERMS = new Set([
+export const BLOCKED_TERMS = new Set([
   'this',
   'that',
   'these',
@@ -62,6 +62,33 @@ const BLOCKED_TERMS = new Set([
   'outline',
   'for example',
   'for instance',
+  'cause',
+  'causes',
+  'symptom',
+  'symptoms',
+  'treatment',
+  'diagnosis',
+  'prognosis',
+  'etiology',
+  'effect',
+  'effects',
+  'functions',
+  'role',
+  'roles',
+  'characteristic',
+  'characteristics',
+  'property',
+  'properties',
+  'feature',
+  'features',
+  'advantage',
+  'disadvantage',
+  'benefit',
+  'risk',
+  'type',
+  'types',
+  'mechanism',
+  'clinical significance',
 ]);
 
 const BLOCKED_TERM_START =
@@ -82,13 +109,17 @@ export const PREDICATE_VERB_START =
 const PREDICATE_DEFINITION_PATTERN =
   /^(?<term>[A-Z][A-Za-z0-9\s'()-]{2,65}?)\s+(?<definition>(?:consists?\s+of|comprises?|describes?|represents?|deals?\s+with|focuses?\s+on|involves?|concerns?|handles?|manages?|controls?|executes?|performs?|stores?|connects?|transfers?|translates?|provides?|determines?|measures?)\s+.+)$/iu;
 
+// Terms that are valid domain concepts in "X is ..." definitions (e.g. CS "A function is...")
+// but act as generic slide sub-labels when followed by a colon/dash ("Function: ...").
+const LABEL_ONLY_BLOCKED_TERMS = new Set(['function']);
+
 const DEFINITION_PATTERNS = [
-  /^(?<term>.+?)\s+(?:is|are)\s+(?:defined\s+as|known\s+as)\s+(?<definition>.+)$/iu,
-  /^(?<term>.+?)\s+(?:refers?\s+to|means)\s+(?<definition>.+)$/iu,
-  /^(?<term>[^:→–—\n]{2,80})\s*(?:→|->|–|—)\s*(?<definition>.+)$/u,
-  /^(?<term>[^:\n]{2,80}):\s*(?<definition>.+)$/u,
-  /^(?<definition>.+?)\s+(?:is|are)\s+(?:called|termed|known\s+as)\s+(?<term>[A-Za-z0-9\s'-]{2,80})[.!?]?$/iu,
-  /^(?<term>.+?)\s+(?:is|are)\s+(?<definition>.+)$/iu,
+  { regex: /^(?<term>.+?)\s+(?:is|are)\s+(?:defined\s+as|known\s+as)\s+(?<definition>.+)$/iu, labelLike: false },
+  { regex: /^(?<term>.+?)\s+(?:refers?\s+to|means)\s+(?<definition>.+)$/iu, labelLike: false },
+  { regex: /^(?<term>[^:→–—\n]{2,80})\s*(?:→|->|–|—)\s*(?<definition>.+)$/u, labelLike: true },
+  { regex: /^(?<term>[^:\n]{2,80}):\s*(?<definition>.+)$/u, labelLike: true },
+  { regex: /^(?<definition>.+?)\s+(?:is|are)\s+(?:called|termed|known\s+as)\s+(?<term>[A-Za-z0-9\s'-]{2,80})[.!?]?$/iu, labelLike: false },
+  { regex: /^(?<term>.+?)\s+(?:is|are)\s+(?<definition>.+)$/iu, labelLike: false },
 ];
 
 /**
@@ -198,7 +229,7 @@ function isValidTerm(term) {
   if (/[?!:;,]/u.test(term) || /https?:|www\./iu.test(term)) {
     return false;
   }
-  if (/^\d[\d\s.,-]*$/u.test(term)) {
+  if (/^\d+(?:\s*[-–—]\s*\d+)?%/u.test(term) || /^[\d\s.,%–—/-]+$/u.test(term)) {
     return false;
   }
 
@@ -275,13 +306,16 @@ export function parseDefinition(value) {
     return null;
   }
 
-  for (const pattern of DEFINITION_PATTERNS) {
-    const match = cleanedStatement.match(pattern);
+  for (const { regex, labelLike } of DEFINITION_PATTERNS) {
+    const match = cleanedStatement.match(regex);
     if (!match?.groups) {
       continue;
     }
 
     const term = normalizeTerm(match.groups.term);
+    if (labelLike && LABEL_ONLY_BLOCKED_TERMS.has(term.toLowerCase())) {
+      continue;
+    }
     const definition = normalizeDefinition(match.groups.definition, term);
 
     if (isValidTerm(term) && isValidDefinition(definition)) {

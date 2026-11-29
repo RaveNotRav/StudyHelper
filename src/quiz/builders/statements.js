@@ -8,6 +8,20 @@ const FINITE_PREDICATE_START = new RegExp(
   'iu',
 );
 
+const INTERROGATIVE_FRAGMENT =
+  /(?:^|\b)(?:what|who|where|when|why|how)\s+(?:is|are|was|were|do|does|did)\b|\?\s*$/iu;
+
+/**
+ * Detect interrogative ("what is...", "...?") fragments unsuitable for True/False statements.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function isInterrogativeStatement(value) {
+  const text = normalizeWhitespace(value);
+  return !text || INTERROGATIVE_FRAGMENT.test(text);
+}
+
 const VERB_NEGATIONS = [
   [/\ballows?\b/giu, (verb) => (verb.endsWith('s') ? 'does not allow' : 'do not allow')],
   [/\brequires?\b/giu, (verb) => (verb.endsWith('s') ? 'does not require' : 'do not require')],

@@ -169,17 +169,14 @@ export function QuizRunner({ quiz, answers, onAnswerChange, onSubmit, onExit }) 
           </div>
         )}
 
-        {/* Identification (1-word answer) */}
+        {/* Identification */}
         {current.type === 'identification' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <div style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--accent-blue)' }}>
-              Hint: 1-word answer
-            </div>
             <input
               type="text"
               className="neu-input"
-              placeholder="Type your 1-word answer..."
-              aria-label="Identification 1-word answer"
+              placeholder="Type your answer..."
+              aria-label="Identification answer"
               value={typeof currentAnswer === 'string' ? currentAnswer : ''}
               onChange={(e) => onAnswerChange(current.id, e.target.value)}
             />

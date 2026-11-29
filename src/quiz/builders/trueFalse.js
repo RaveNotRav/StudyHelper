@@ -12,6 +12,7 @@ import {
   falseStatementFor,
   findAttributeSwap,
   formatTerm,
+  isInterrogativeStatement,
   makeQuestionId,
   negateStatement,
   normalizeDefinitions,
@@ -47,7 +48,10 @@ function isDomainDefinition(d) {
     Boolean(d?.definition) &&
     !BOILERPLATE_TERM.test(d.term) &&
     !containsExcludedContent(d.term) &&
-    !containsExcludedContent(d.definition)
+    !containsExcludedContent(d.definition) &&
+    !isInterrogativeStatement(d.term) &&
+    !isInterrogativeStatement(d.definition) &&
+    (!d.statement || !isInterrogativeStatement(d.statement))
   );
 }
 
@@ -111,6 +115,9 @@ function buildTrueQuestion(definitions, topic, random, seed, difficulty) {
 
   const rawStatement = statementFor(target);
   const statement = ensureContext(rawStatement, topic);
+  if (isInterrogativeStatement(rawStatement) || isInterrogativeStatement(statement)) {
+    return null;
+  }
 
   return {
     id: makeQuestionId('true_false', seed, `${target.term}:true:${difficulty}`),
@@ -130,43 +137,40 @@ function buildTrueQuestion(definitions, topic, random, seed, difficulty) {
  * NO naive "not" insertion unless explicitly requested by legacy test.
  */
 function buildFalseQuestion(allDefinitions, group, random, seed, requested, difficulty = 'medium') {
+  let result = null;
   if (requested === 'negation') {
-    return buildNegationQuestion(group, random, seed, difficulty);
-  }
-  if (requested === 'attribute') {
-    return buildAttributeQuestion(allDefinitions, group, seed, difficulty);
-  }
-  if (requested === 'sibling') {
-    return buildSiblingQuestion(group, random, seed, difficulty);
-  }
-  if (requested === 'entity_swap') {
-    return buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty);
-  }
-
-  // Difficulty scaling for controlled swaps:
-  // Hard: same-topic sibling swap
-  // Easy: cross-topic entity swap
-  // Medium: attribute swap or related entity swap
-  if (difficulty === 'hard') {
-    return (
+    result = buildNegationQuestion(group, random, seed, difficulty);
+  } else if (requested === 'attribute') {
+    result = buildAttributeQuestion(allDefinitions, group, seed, difficulty);
+  } else if (requested === 'sibling') {
+    result = buildSiblingQuestion(group, random, seed, difficulty);
+  } else if (requested === 'entity_swap') {
+    result = buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty);
+  } else if (difficulty === 'hard') {
+    // Difficulty scaling for controlled swaps:
+    // Hard: same-topic sibling swap
+    // Easy: cross-topic entity swap
+    // Medium: attribute swap or related entity swap
+    result =
       buildSiblingQuestion(group, random, seed, difficulty) ??
       buildAttributeQuestion(allDefinitions, group, seed, difficulty) ??
-      buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty)
-    );
-  }
-  if (difficulty === 'easy') {
-    return (
+      buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty);
+  } else if (difficulty === 'easy') {
+    result =
       buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty) ??
       buildSiblingQuestion(group, random, seed, difficulty) ??
-      buildAttributeQuestion(allDefinitions, group, seed, difficulty)
-    );
+      buildAttributeQuestion(allDefinitions, group, seed, difficulty);
+  } else {
+    result =
+      buildAttributeQuestion(allDefinitions, group, seed, difficulty) ??
+      buildSiblingQuestion(group, random, seed, difficulty) ??
+      buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty);
   }
 
-  return (
-    buildAttributeQuestion(allDefinitions, group, seed, difficulty) ??
-    buildSiblingQuestion(group, random, seed, difficulty) ??
-    buildEntitySwapQuestion(allDefinitions, group, random, seed, difficulty)
-  );
+  if (!result || isInterrogativeStatement(result.statement)) {
+    return null;
+  }
+  return result;
 }
 
 /**

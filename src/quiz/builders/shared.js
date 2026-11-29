@@ -25,6 +25,7 @@ export {
   falseStatementFor,
   findAttributeSwap,
   getCopula,
+  isInterrogativeStatement,
   negateStatement,
   purposeClause,
   statementFor,

@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  cleanTopic,
   extractDefinitions,
   extractFacts,
   filterLessonText,
@@ -302,6 +303,118 @@ describe('live-testing extraction & hygiene regressions', () => {
       expect(types.has('true_false')).toBe(true);
       expect(types.has('identification')).toBe(true);
       expect(types.has('fill_in_blank')).toBe(true);
+    }
+  });
+
+  it('rejects numeric/percentage/colon-list topics, clinical sub-labels, adverb/percentage blanks, and interrogative true/false fragments', () => {
+    // Fix 1: Numeric, percentage, and colon-list topics rejected
+    expect(cleanTopic('7')).toBe('');
+    expect(cleanTopic('98-100%')).toBe('');
+    expect(cleanTopic('10-40% carbohydrate: haptoglobin, alpha 1-antitrypsin')).toBe('');
+    expect(cleanTopic('Glycoproteins: haptoglobin, alpha 1-antitrypsin')).toBe('');
+    expect(cleanTopic('1.3 Plasma Proteins')).toBe('Plasma Proteins');
+
+    // Fix 2: Clinical sub-labels & numeric/percentage terms blocked
+    expect(
+      parseDefinition(
+        'Cause: unknown but usually preceded by children with viral infections who took aspirin.',
+      ),
+    ).toBeNull();
+    expect(parseDefinition('Function: binds free hemoglobin in blood plasma.')).toBeNull();
+    expect(
+      parseDefinition('98-100% of unconjugated bilirubin is reabsorbed into the plasma.'),
+    ).toBeNull();
+    expect(parseDefinition('98-100%: percentage of unconjugated bilirubin reabsorbed.')).toBeNull();
+
+    // Fix 3: Fill-in-the-blank never blanks adverbs/stopwords ("often") or percentages ("98-100%")
+    const clinicalFactPool = [
+      {
+        kind: 'definition',
+        term: 'Haptoglobin',
+        definition: 'a plasma glycoprotein that binds free hemoglobin',
+        statement: 'Haptoglobin is a plasma glycoprotein that binds free hemoglobin.',
+        topic: 'Plasma Proteins',
+      },
+      {
+        kind: 'fact',
+        term: null,
+        definition: null,
+        statement:
+          '10-40% carbohydrate: haptoglobin, alpha 1-antitrypsin, often contain long complex carbohydrate chain.',
+        topic: 'Plasma Proteins',
+      },
+      {
+        kind: 'fact',
+        term: null,
+        definition: null,
+        statement: '98-100% of unconjugated bilirubin is reabsorbed into the plasma.',
+        topic: 'Bilirubin Metabolism',
+      },
+    ];
+    for (let seed = 0; seed < 15; seed += 1) {
+      const fb = buildFillBlank(clinicalFactPool, { seed });
+      if (!fb) continue;
+      expect(fb.answer.toLowerCase()).not.toBe('often');
+      expect(fb.answer).not.toMatch(/\d/u);
+    }
+
+    // Fix 4: Interrogative ("what is", "...?") fragments rejected in true/false
+    const interrogativePool = [
+      {
+        term: 'Bilirubin',
+        definition: 'what is produced during heme catabolism',
+        statement: 'What is bilirubin produced during heme catabolism?',
+        topic: 'Bilirubin Metabolism',
+      },
+      {
+        term: 'Albumin',
+        definition: 'what is the primary carrier protein in plasma',
+        statement: 'Albumin is what is the primary carrier protein in plasma.',
+        topic: 'Plasma Proteins',
+      },
+    ];
+    expect(buildTrueFalse(interrogativePool, { seed: 1, variant: 'true' })).toBeNull();
+    expect(buildTrueFalse(interrogativePool, { seed: 1, variant: 'false' })).toBeNull();
+
+    // End-to-end clinical lecture snippet check
+    const clinicalLecture = [
+      'Plasma Proteins and Bilirubin Metabolism',
+      '7',
+      '98-100% of unconjugated bilirubin is reabsorbed into the plasma.',
+      'Cause: unknown but usually preceded by children with viral infections who took aspirin.',
+      '10-40% carbohydrate: haptoglobin, alpha 1-antitrypsin, often contain long complex carbohydrate chain.',
+      'Haptoglobin is a plasma glycoprotein that binds free hemoglobin released during hemolysis.',
+      'Albumin is the most abundant plasma protein that maintains colloidal osmotic pressure.',
+      'Ceruloplasmin is a copper-carrying metalloprotein synthesized in the liver.',
+      'Transferrin is a beta-globulin glycoprotein responsible for iron transport in blood plasma.',
+      'Bilirubin is a yellow tetrapyrrole pigment formed during the catabolism of heme.',
+      'Urobilinogen is a colorless compound formed by intestinal bacterial reduction of conjugated bilirubin.',
+      'What is conjugated bilirubin?',
+    ].join('\n');
+
+    const quiz = generateQuiz(clinicalLecture, {
+      mode: 'mixed',
+      count: 20,
+      difficulty: 'medium',
+      seed: 1,
+      strictCoreMixed: true,
+    });
+    expect(quiz.questions.length).toBeGreaterThan(0);
+
+    for (const q of quiz.questions) {
+      const topic = String(q.topic ?? '');
+      expect(topic).not.toBe('7');
+      expect(topic).not.toMatch(/^\d/u);
+      expect(topic).not.toContain('10-40% carbohydrate:');
+
+      const answerStr = String(q.answer ?? '').toLowerCase();
+      expect(answerStr).not.toBe('cause');
+      expect(answerStr).not.toBe('often');
+      expect(answerStr).not.toContain('98-100%');
+
+      if (q.type === 'true_false') {
+        expect(q.statement).not.toMatch(/\bwhat\s+is\b|\?\s*$/iu);
+      }
     }
   });
 });

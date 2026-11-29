@@ -112,10 +112,11 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     for (let i = 0; i < 30; i += 1) {
       expect(screen.getByText(new RegExp(`Question ${i + 1} of 30`, 'i'))).toBeInTheDocument();
 
-      if (screen.queryByPlaceholderText(/Type your 1-word answer/i)) {
+      if (screen.queryByRole('textbox', { name: 'Identification answer' })) {
         seenTypes.add('identification');
-        expect(screen.getByText(/Hint: 1-word answer/i)).toBeInTheDocument();
-        fireEvent.change(screen.getByPlaceholderText(/Type your 1-word answer/i), {
+        expect(screen.queryByText(/Hint: 1-word answer/i)).not.toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Type your answer...')).toBeInTheDocument();
+        fireEvent.change(screen.getByRole('textbox', { name: 'Identification answer' }), {
           target: { value: 'MVC' },
         });
       } else if (screen.queryByPlaceholderText(/Type the missing word/i)) {

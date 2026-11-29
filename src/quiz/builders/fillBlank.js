@@ -31,6 +31,62 @@ const FINITE_VERB_PATTERN =
 const COLON_EXERCISE_OR_LABEL =
   /\b(?:example|step|exercise|problem|assessment|activity|case|figure|table)\s*#?\d*\s*:|:\s*(?:write|create|draw|find|compute|solve|implement|design|trace|list|give|show|calculate|determine|construct)\b/iu;
 
+const FILL_STOPWORDS = new Set([
+  'often',
+  'usually',
+  'typically',
+  'always',
+  'never',
+  'commonly',
+  'generally',
+  'sometimes',
+  'frequently',
+  'rarely',
+  'mostly',
+  'mainly',
+  'also',
+  'about',
+  'above',
+  'below',
+  'under',
+  'between',
+  'among',
+  'through',
+  'during',
+  'before',
+  'after',
+  'while',
+  'where',
+  'which',
+  'these',
+  'those',
+  'their',
+  'other',
+  'many',
+  'some',
+  'most',
+  'each',
+  'every',
+]);
+
+/**
+ * Reject stopwords, adverbs, quantifiers, and numeric/percentage tokens as cloze blanks.
+ *
+ * @param {string} word
+ * @returns {boolean}
+ */
+function isBlankableWord(word) {
+  const clean = String(word ?? '').trim();
+  if (!clean || /\d/u.test(clean)) {
+    return false;
+  }
+  const lower = clean.toLowerCase();
+  if (FILL_STOPWORDS.has(lower)) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Verify a sentence is a clean declarative statement suitable for cloze blanking.
  *
@@ -137,6 +193,9 @@ export function buildFillBlank(input, options = {}) {
     }
 
     for (const wordToBlank of termCandidates) {
+      if (!isBlankableWord(wordToBlank)) {
+        continue;
+      }
       const pattern = new RegExp(
         `(?<![A-Za-z0-9])${escapeRegExp(wordToBlank)}(?![A-Za-z0-9])`,
         'iu',
@@ -200,6 +259,7 @@ export function buildFillBlank(input, options = {}) {
       if (fact.kind !== 'fact' || !isCleanDeclarativeSentence(fact.statement)) continue;
       const words = fact.statement.match(/\b[A-Za-z][a-z]{4,18}\b/gu) ?? [];
       for (const wordToBlank of words) {
+        if (!isBlankableWord(wordToBlank)) continue;
         const pattern = new RegExp(
           `(?<![A-Za-z0-9])${escapeRegExp(wordToBlank)}(?![A-Za-z0-9])`,
           'iu',

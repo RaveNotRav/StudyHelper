@@ -1,4 +1,5 @@
 import {
+  BLOCKED_TERMS,
   BOILERPLATE_TERM,
   IMPERATIVE_EXERCISE_START,
   parseDefinition,
@@ -218,6 +219,7 @@ export function synthesizeConceptDefinitions(facts, enumerations = []) {
       !term ||
       term.length < 2 ||
       term.length > 60 ||
+      BLOCKED_TERMS.has(term.toLowerCase()) ||
       SYNTH_BLOCKED_SUBJECT.test(term) ||
       BOILERPLATE_TERM.test(term) ||
       defWords.length < 3 ||
