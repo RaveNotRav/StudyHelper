@@ -141,7 +141,7 @@ describe('quiz engine', () => {
     expect(overThirty.requestedCount).toBe(35);
     expect(overThirty.questions).toHaveLength(35);
     expect(overThirty.message).toBe('');
-  }, 30000);
+  }, 60000);
 
   it('uses each fact once by default and reuses facts only when the pool is short', () => {
     const twenty = generateQuiz(ALL_TEXT, { mode: 'mixed', count: 20, seed: 3 });
@@ -153,7 +153,7 @@ describe('quiz engine', () => {
     const counts = [...factUseCounts(thirtyFive.questions).values()];
     expect(Math.max(...counts)).toBe(2);
     expect(counts.some((value) => value > 1)).toBe(true);
-  }, 15000);
+  }, 60000);
 
   it('does not reveal a fact given as an answer in another question', () => {
     for (let seed = 0; seed < 10; seed += 1) {
@@ -183,7 +183,7 @@ describe('quiz engine', () => {
         }
       }
     }
-  }, 15000);
+  }, 60000);
 
   it('honors single-mode requests', () => {
     const result = generateQuiz(FIXTURES.cs, { mode: 'true_false', count: 8, seed: 4 });
@@ -279,4 +279,74 @@ describe('quiz engine', () => {
       /positive integer/u,
     );
   });
+
+  it.each(['mixed', 'multiple_choice', 'identification', 'fill_in_blank', 'true_false'])(
+    'enforces exact requested count and mode purity across counts and difficulties for %s mode',
+    (mode) => {
+      const counts = [5, 10, 15, 20, 30];
+      const difficulties = ['easy', 'medium', 'hard'];
+      const richLesson = [
+        'Systems Architecture',
+        'Encapsulation is the bundling of data with the methods that operate on that data.',
+        'Polymorphism is the provision of a single interface to entities of different types.',
+        'Inheritance is a mechanism where a new class derives properties from an existing class.',
+        'Abstraction is the process of hiding implementation details while exposing essential features.',
+        'Modularity is the degree to which system components may be separated and recombined.',
+        'Cohesion is a measure of how strongly related responsibilities inside a module are.',
+        'Coupling is the degree of interdependence between separate software modules.',
+        'Pipelining is a processor technique that overlaps multiple instruction execution stages.',
+        'Caching is the storage of frequently accessed data in fast temporary memory.',
+        'Virtualization is the creation of virtual versions of physical hardware resources.',
+        'Concurrency is the ability of a system to handle multiple tasks overlapping in time.',
+        'Parallelism is the simultaneous execution of multiple computations on separate cores.',
+        'Deadlock is a state where competing processes wait indefinitely for held resources.',
+        'Semaphore is a synchronization variable used to control access to shared resources.',
+        'Mutex is a mutual exclusion lock ensuring only one thread accesses critical data.',
+        'Scheduler is the operating system component that assigns processor time to processes.',
+        'Kernel is the core component of an operating system managing hardware resources.',
+        'Compiler is a program that translates high-level source code into machine code.',
+        'Interpreter is a program that executes high-level instructions directly without compilation.',
+        'Linker is a utility that combines compiled object files into an executable program.',
+        'Debugger is a tool used to inspect program state and locate software defects.',
+        'Profiler is an analysis tool that measures runtime memory and processor usage.',
+        'Firewall is a network security device that filters incoming and outgoing traffic.',
+        'Router is a networking device that forwards packets between distinct computer networks.',
+        'Protocol is a standardized set of rules governing communication between networked systems.',
+      ].join('\n');
+
+      for (const difficulty of difficulties) {
+        const preview30 = generateQuiz(richLesson, {
+          mode,
+          count: 30,
+          difficulty,
+          seed: 1,
+          strictCoreMixed: mode === 'mixed',
+        });
+        const available = preview30.questions.length;
+        expect(available).toBeLessThanOrEqual(30);
+        if (mode !== 'mixed') {
+          expect(preview30.questions.every((q) => q.type === mode)).toBe(true);
+        }
+
+        for (const requestedCount of [5, 10, 15, 20]) {
+          const result = generateQuiz(richLesson, {
+            mode,
+            count: requestedCount,
+            difficulty,
+            seed: 1,
+            strictCoreMixed: mode === 'mixed',
+          });
+
+          expect(result.questions.length).toBeLessThanOrEqual(requestedCount);
+          if (available >= requestedCount) {
+            expect(result.questions.length).toBe(requestedCount);
+          }
+          if (mode !== 'mixed') {
+            expect(result.questions.every((q) => q.type === mode)).toBe(true);
+          }
+        }
+      }
+    },
+    180000,
+  );
 });

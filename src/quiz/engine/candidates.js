@@ -160,7 +160,7 @@ export function generatePools(options) {
       420,
       Math.max(36, attemptBase * 4 + topics.length * 10),
     );
-    const targetCandidates = Math.max(attemptBase * 2, 24);
+    const targetCandidates = Math.max(count * 2, 24);
     const minAttempts = Math.max(topics.length, Math.min(attempts, 24));
     const maxStaleStreak = Math.max(32, topics.length * 2);
     const candidates = [];

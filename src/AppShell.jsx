@@ -148,15 +148,21 @@ export function AppShell() {
     });
 
     if (generated.questions.length < count) {
-      const canReusePreview =
+      const canReuseExactPreview =
         previewFallback &&
         previewFallback.mode === mode &&
         previewFallback.difficulty === difficulty &&
         Array.isArray(previewFallback.questions) &&
-        previewFallback.questions.length === count;
+        (previewFallback.questions.length === count ||
+          (mode !== 'mixed' && previewFallback.questions.length >= count));
 
-      const fallback = canReusePreview
-        ? previewFallback
+      const fallback = canReuseExactPreview
+        ? {
+            ...previewFallback,
+            questions: previewFallback.questions.slice(0, count),
+            requestedCount: count,
+            totalValidQuestions: Math.min(previewFallback.questions.length, count),
+          }
         : generateQuiz(quizInput, {
             mode,
             count,
@@ -167,6 +173,15 @@ export function AppShell() {
       if (fallback.questions.length >= generated.questions.length) {
         generated = fallback;
       }
+    }
+
+    if (generated.questions.length > count) {
+      generated = {
+        ...generated,
+        questions: generated.questions.slice(0, count),
+        requestedCount: count,
+        totalValidQuestions: count,
+      };
     }
 
     setActiveQuiz({

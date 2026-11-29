@@ -45,7 +45,7 @@ export function targetCounts(mode, count, pools, options = {}) {
     return targets;
   }
 
-  const isCoreMixed = count === 30 || options.strictCoreMixed;
+  const isCoreMixed = mode === 'mixed' && (count === 30 || Boolean(options.strictCoreMixed));
   if (isCoreMixed) {
     const mathPool = poolSize(pools, 'problem_solving');
     if (mathPool > 0) {
@@ -337,7 +337,7 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
   const questions = [];
   const random = createRandom(`${seed}:selection`);
 
-  const isCoreMixed = count === 30 || options.strictCoreMixed;
+  const isCoreMixed = mode === 'mixed' && (count === 30 || Boolean(options.strictCoreMixed));
   const coreFillOrder = poolSize(pools, 'problem_solving') > 0
     ? ['multiple_choice', 'true_false', 'fill_in_blank', 'identification', 'problem_solving']
     : ['multiple_choice', 'true_false', 'fill_in_blank', 'identification'];
@@ -423,5 +423,5 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
     }
   }
 
-  return createRandom(`${seed}:order`).shuffle(questions);
+  return createRandom(`${seed}:order`).shuffle(questions.slice(0, count));
 }

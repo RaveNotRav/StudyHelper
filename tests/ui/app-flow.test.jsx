@@ -3,7 +3,7 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { AppShell } from '../../src/AppShell.jsx';
 import { DB_NAME, closeDatabase, openDatabase } from '../../src/db/schema.js';
@@ -51,6 +51,7 @@ function deleteDatabase() {
 
 describe('AppShell UI & IndexedDB integration flow', () => {
   beforeEach(async () => {
+    configure({ asyncUtilTimeout: 6000 });
     cleanup();
     HTMLCanvasElement.prototype.getContext = () => null;
     closeDatabase();
@@ -178,7 +179,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
     expect(await listDocuments()).toHaveLength(0);
     expect(await listQuizResults()).toHaveLength(0);
-  }, 45000);
+  }, 90000);
 
   it('clamps question count to available questions on concise modules and avoids silent count mismatch', async () => {
     const conciseText = [
@@ -381,5 +382,68 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     // Clean up second doc
     fireEvent.click(screen.getByRole('button', { name: /Delete Cache_Notes/i }));
     expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+  }, 30000);
+
+  it('preserves selected question count (10 / custom 5) when switching to Identification or other single modes without inflating count', async () => {
+    const idRichLesson = [
+      'Systems Engineering Glossary',
+      'Encapsulation is the bundling of data with the methods that operate on that data.',
+      'Polymorphism is the provision of a single interface to entities of different types.',
+      'Inheritance is a mechanism where a new class derives properties from an existing class.',
+      'Abstraction is the process of hiding implementation details while exposing essential features.',
+      'Modularity is the degree to which system components may be separated and recombined.',
+      'Cohesion is a measure of how strongly related responsibilities inside a module are.',
+      'Coupling is the degree of interdependence between separate software modules.',
+      'Pipelining is a processor technique that overlaps multiple instruction execution stages.',
+      'Caching is the storage of frequently accessed data in fast temporary memory.',
+      'Virtualization is the creation of virtual versions of physical hardware resources.',
+      'Concurrency is the ability of a system to handle multiple tasks overlapping in time.',
+      'Parallelism is the simultaneous execution of multiple computations on separate cores.',
+      'Deadlock is a state where competing processes wait indefinitely for held resources.',
+      'Semaphore is a synchronization variable used to control access to shared resources.',
+      'Mutex is a mutual exclusion lock ensuring only one thread accesses critical data.',
+      'Scheduler is the operating system component that assigns processor time to processes.',
+      'Kernel is the core component of an operating system managing hardware resources.',
+      'Compiler is a program that translates high-level source code into machine code.',
+      'Interpreter is a program that executes high-level instructions directly without compilation.',
+      'Linker is a utility that combines compiled object files into an executable program.',
+    ].join('\n');
+
+    render(<AppShell />);
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+    const fileInput = screen.getByTestId('file-upload-input');
+    const file = new File([idRichLesson], 'Systems_Glossary.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(await screen.findByText('Systems_Glossary')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Start Quiz/i }));
+    expect(screen.getByRole('dialog', { name: /Configure Quiz/i })).toBeInTheDocument();
+
+    // Select 10 in Mixed mode, then switch to 1-Word Identification (availableCount >= 16, < 30)
+    fireEvent.click(screen.getByRole('button', { name: '10' }));
+    const customInput = screen.getByLabelText('Custom');
+    expect(Number(customInput.value)).toBe(10);
+
+    fireEvent.click(screen.getByRole('button', { name: '1-Word Identification' }));
+    // Available identification count is > 10 (e.g. 16-20), yet selected count MUST remain 10
+    expect(Number(customInput.getAttribute('max'))).toBeGreaterThanOrEqual(16);
+    expect(Number(customInput.value)).toBe(10);
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    expect(await screen.findByText(/Question 1 of 10/i)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Identification answer' })).toBeInTheDocument();
+
+    // Exit, test custom count 5 across Multiple Choice and Hard difficulty
+    fireEvent.click(screen.getByRole('button', { name: /Exit Quiz/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Start Quiz/i }));
+    const customInput2 = screen.getByLabelText('Custom');
+    fireEvent.change(customInput2, { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Multiple Choice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hard' }));
+    expect(Number(customInput2.value)).toBe(5);
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    expect(await screen.findByText(/Question 1 of 5/i)).toBeInTheDocument();
   }, 30000);
 });

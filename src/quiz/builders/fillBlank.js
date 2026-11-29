@@ -182,6 +182,7 @@ export function buildFillBlank(input, options = {}) {
 
   const preferred = [];
   const fallback = [];
+  const cleanFacts = group.items.filter((fact) => isCleanDeclarativeSentence(fact.statement));
 
   for (const definition of activeDefinitions) {
     const rawTerm = definition.term.trim();
@@ -201,10 +202,7 @@ export function buildFillBlank(input, options = {}) {
         'iu',
       );
 
-      for (const fact of group.items) {
-        if (!isCleanDeclarativeSentence(fact.statement)) {
-          continue;
-        }
+      for (const fact of cleanFacts) {
         const match = fact.statement.match(pattern);
         if (!match || match.index === undefined) {
           continue;
@@ -213,10 +211,7 @@ export function buildFillBlank(input, options = {}) {
           continue;
         }
 
-        const rawPrompt = fact.statement.replace(
-          new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(wordToBlank)}(?![A-Za-z0-9])`, 'iu'),
-          BLANK,
-        );
+        const rawPrompt = fact.statement.replace(pattern, BLANK);
 
         const oldStyle = `${BLANK} ${getCopula(definition)} ${definition.definition}.`;
         const isOldStyle = rawPrompt.toLowerCase() === oldStyle.toLowerCase();
@@ -255,8 +250,8 @@ export function buildFillBlank(input, options = {}) {
 
   const candidates = preferred.length > 0 ? preferred : fallback;
   if (candidates.length === 0) {
-    for (const fact of group.items) {
-      if (fact.kind !== 'fact' || !isCleanDeclarativeSentence(fact.statement)) continue;
+    for (const fact of cleanFacts) {
+      if (fact.kind !== 'fact') continue;
       const words = fact.statement.match(/\b[A-Za-z][a-z]{4,18}\b/gu) ?? [];
       for (const wordToBlank of words) {
         if (!isBlankableWord(wordToBlank)) continue;

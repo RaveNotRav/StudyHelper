@@ -51,12 +51,17 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
   const availableCount =
     previewQuiz?.totalValidQuestions ?? previewQuiz?.questions?.length ?? 0;
 
+  const selectedDocKey = useMemo(
+    () => selectedDocuments.map((d) => d.id).join('|'),
+    [selectedDocuments],
+  );
+
+  // Reset default count to 30 only when opening the modal or changing selected documents;
+  // never overwrite a smaller user-selected count when switching mode or difficulty.
   useEffect(() => {
     if (!open) return;
-    if (availableCount > 0) {
-      setCount(availableCount >= 30 ? 30 : availableCount);
-    }
-  }, [open, availableCount, selectedDocuments]);
+    setCount(30);
+  }, [open, selectedDocKey]);
 
   if (!open) return null;
 
