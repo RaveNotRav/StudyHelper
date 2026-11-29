@@ -4,6 +4,7 @@ export const ParserErrorCode = Object.freeze({
   ENCRYPTED: 'ENCRYPTED',
   CORRUPT: 'CORRUPT',
   NO_SLIDES: 'NO_SLIDES',
+  EMPTY_TEXT: 'EMPTY_TEXT',
   PARSE_FAILED: 'PARSE_FAILED',
 });
 

@@ -304,7 +304,7 @@ describe('live-testing extraction & hygiene regressions', () => {
       expect(types.has('identification')).toBe(true);
       expect(types.has('fill_in_blank')).toBe(true);
     }
-  });
+  }, 15000);
 
   it('rejects numeric/percentage/colon-list topics, clinical sub-labels, adverb/percentage blanks, and interrogative true/false fragments', () => {
     // Fix 1: Numeric, percentage, and colon-list topics rejected

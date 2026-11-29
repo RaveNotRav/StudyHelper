@@ -2,6 +2,19 @@ import { openDatabase } from './schema.js';
 import { legacyFileToBlob, mimeForFileType } from './migration.js';
 
 /**
+ * Cross-realm safe Blob/File check (handles Electron/jsdom/fake-indexeddb structuredClone).
+ *
+ * @param {unknown} value
+ * @returns {value is Blob}
+ */
+function isBlobLike(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return true;
+  const tag = Object.prototype.toString.call(value);
+  return tag === '[object Blob]' || tag === '[object File]';
+}
+
+/**
  * @param {IDBRequest<T>} request
  * @returns {Promise<T>}
  * @template T
@@ -41,7 +54,7 @@ export async function saveFile(input) {
   if (!docId) {
     throw new TypeError('saveFile requires a docId');
   }
-  if (!(blob instanceof Blob)) {
+  if (!isBlobLike(blob)) {
     throw new TypeError('saveFile requires a Blob');
   }
 
@@ -129,7 +142,7 @@ export async function getFile(docId) {
     db.transaction('files', 'readonly').objectStore('files').get(docId),
   );
 
-  if (fileRecord?.blob instanceof Blob) {
+  if (isBlobLike(fileRecord?.blob)) {
     return {
       docId,
       blob: fileRecord.blob,

@@ -127,7 +127,7 @@ export function AppShell() {
     setConfigOpen(true);
   };
 
-  const handleGenerateQuiz = ({ difficulty, count, mode }) => {
+  const handleGenerateQuiz = ({ difficulty, count, mode, previewFallback = null }) => {
     const selectedDocs = documents.filter((d) => configDocIds.includes(d.id));
     if (selectedDocs.length === 0) return;
 
@@ -148,13 +148,22 @@ export function AppShell() {
     });
 
     if (generated.questions.length < count) {
-      const fallback = generateQuiz(quizInput, {
-        mode,
-        count,
-        difficulty,
-        seed: 1,
-        strictCoreMixed: mode === 'mixed',
-      });
+      const canReusePreview =
+        previewFallback &&
+        previewFallback.mode === mode &&
+        previewFallback.difficulty === difficulty &&
+        Array.isArray(previewFallback.questions) &&
+        previewFallback.questions.length === count;
+
+      const fallback = canReusePreview
+        ? previewFallback
+        : generateQuiz(quizInput, {
+            mode,
+            count,
+            difficulty,
+            seed: 1,
+            strictCoreMixed: mode === 'mixed',
+          });
       if (fallback.questions.length >= generated.questions.length) {
         generated = fallback;
       }
@@ -231,6 +240,7 @@ export function AppShell() {
 
         {activeView === 'reader' && readerDocument && (
           <DocumentViewer
+            key={readerDocument.id}
             document={readerDocument}
             onBackToLibrary={() => setActiveView('library')}
             onStartQuiz={(id) => openConfigForIds([id])}

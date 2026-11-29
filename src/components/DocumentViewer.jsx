@@ -123,8 +123,31 @@ function StudySheetCard({
   const overlayCanvasRef = useRef(null);
   const cardRef = useRef(null);
   const activeStrokeRef = useRef(null);
+  const renderedPdfRef = useRef(null);
   const [imageUrls, setImageUrls] = useState([]);
   const [cardSize, setCardSize] = useState({ width: 860, height: 600 });
+  const [isVisible, setIsVisible] = useState(
+    () => !page.isPdfCanvas || typeof IntersectionObserver === 'undefined',
+  );
+
+  // Lazy-track viewport visibility so large PDFs only render canvases near the viewport
+  useEffect(() => {
+    if (!page.isPdfCanvas) return undefined;
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return undefined;
+    }
+    const el = cardRef.current;
+    if (!el) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [page.isPdfCanvas]);
 
   // Manage Object URLs for embedded slide/docx images
   useEffect(() => {
@@ -141,9 +164,13 @@ function StudySheetCard({
     };
   }, [page.images]);
 
-  // Render PDF page canvas when in PDF mode
+  // Render PDF page canvas only when visible near the viewport
   useEffect(() => {
-    if (!page.isPdfCanvas || !pdfDoc || !pdfCanvasRef.current) return undefined;
+    if (!isVisible || !page.isPdfCanvas || !pdfDoc || !pdfCanvasRef.current) return undefined;
+    const prev = renderedPdfRef.current;
+    if (prev && prev.pdfDoc === pdfDoc && prev.pageNumber === page.pageNumber && prev.zoom === zoom) {
+      return undefined;
+    }
     let cancelled = false;
     let renderTask = null;
 
@@ -163,6 +190,9 @@ function StudySheetCard({
         if (!ctx) return;
         renderTask = pdfPage.render({ canvasContext: ctx, viewport });
         await renderTask.promise;
+        if (!cancelled) {
+          renderedPdfRef.current = { pdfDoc, pageNumber: page.pageNumber, zoom };
+        }
       } catch {
         // Ignore cancelled or headless render errors
       }
@@ -176,7 +206,7 @@ function StudySheetCard({
         // Ignore cancellation errors
       }
     };
-  }, [page.isPdfCanvas, page.pageNumber, pdfDoc, zoom]);
+  }, [isVisible, page.isPdfCanvas, page.pageNumber, pdfDoc, zoom]);
 
   // Keep overlay canvas dimensions synced to card size
   useEffect(() => {
@@ -442,27 +472,33 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
   const [zoom, setZoom] = useState(1);
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pdfPageCount, setPdfPageCount] = useState(0);
-  const [annotationsByPage, setAnnotationsByPage] = useState(() =>
-    loadSavedAnnotations(document?.id),
-  );
+  const [annotationsState, setAnnotationsState] = useState(() => ({
+    docId: document?.id,
+    pages: loadSavedAnnotations(document?.id),
+  }));
   const [lastAnnotatedPage, setLastAnnotatedPage] = useState(1);
+  const annotationsByPage =
+    annotationsState.docId === document?.id ? annotationsState.pages : {};
 
   useEffect(() => {
-    setAnnotationsByPage(loadSavedAnnotations(document?.id));
+    setAnnotationsState({
+      docId: document?.id,
+      pages: loadSavedAnnotations(document?.id),
+    });
   }, [document?.id]);
 
-  // Persist offline annotations in localStorage
+  // Persist offline annotations in localStorage only when state belongs to current doc
   useEffect(() => {
-    if (!document?.id) return;
+    if (!document?.id || annotationsState.docId !== document.id) return;
     try {
       window.localStorage.setItem(
         `${ANNOTATION_STORAGE_PREFIX}${document.id}`,
-        JSON.stringify(annotationsByPage),
+        JSON.stringify(annotationsState.pages),
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [document?.id, annotationsByPage]);
+  }, [document?.id, annotationsState]);
 
   // Load PDF binary from IndexedDB when available in browser/Electron
   useEffect(() => {
@@ -505,47 +541,79 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
     [document, pdfPageCount],
   );
 
-  const handleAddStroke = useCallback((pageNumber, stroke) => {
-    setLastAnnotatedPage(pageNumber);
-    setAnnotationsByPage((prev) => ({
-      ...prev,
-      [pageNumber]: [...(prev[pageNumber] || []), stroke],
-    }));
-  }, []);
+  const handleAddStroke = useCallback(
+    (pageNumber, stroke) => {
+      setLastAnnotatedPage(pageNumber);
+      setAnnotationsState((prev) => ({
+        docId: document?.id,
+        pages: {
+          ...(prev.docId === document?.id ? prev.pages : {}),
+          [pageNumber]: [
+            ...((prev.docId === document?.id ? prev.pages[pageNumber] : null) || []),
+            stroke,
+          ],
+        },
+      }));
+    },
+    [document?.id],
+  );
 
-  const handleEraseAt = useCallback((pageNumber, point) => {
-    const hitRadius = 0.035;
-    setAnnotationsByPage((prev) => {
-      const existing = prev[pageNumber];
-      if (!existing || existing.length === 0) return prev;
-      const filtered = existing.filter(
-        (stroke) =>
-          !stroke.points?.some(
-            (p) => Math.hypot(p.x - point.x, p.y - point.y) <= hitRadius,
-          ),
-      );
-      if (filtered.length === existing.length) return prev;
-      return { ...prev, [pageNumber]: filtered };
-    });
-  }, []);
+  const handleEraseAt = useCallback(
+    (pageNumber, point) => {
+      const hitRadius = 0.035;
+      const distanceToSegment = (p, a, b) => {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+        return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+      };
+      const strokeHitsPoint = (stroke) => {
+        const pts = stroke.points;
+        if (!pts || pts.length === 0) return false;
+        if (pts.length === 1) return Math.hypot(pts[0].x - point.x, pts[0].y - point.y) <= hitRadius;
+        for (let i = 1; i < pts.length; i += 1) {
+          if (distanceToSegment(point, pts[i - 1], pts[i]) <= hitRadius) return true;
+        }
+        return false;
+      };
+      setAnnotationsState((prev) => {
+        if (prev.docId !== document?.id) return prev;
+        const existing = prev.pages[pageNumber];
+        if (!existing || existing.length === 0) return prev;
+        const filtered = existing.filter((stroke) => !strokeHitsPoint(stroke));
+        if (filtered.length === existing.length) return prev;
+        return {
+          docId: prev.docId,
+          pages: { ...prev.pages, [pageNumber]: filtered },
+        };
+      });
+    },
+    [document?.id],
+  );
 
   const handleUndo = () => {
-    setAnnotationsByPage((prev) => {
+    setAnnotationsState((prev) => {
+      if (prev.docId !== document?.id) return prev;
       const targetPage =
-        (prev[lastAnnotatedPage]?.length || 0) > 0
+        (prev.pages[lastAnnotatedPage]?.length || 0) > 0
           ? lastAnnotatedPage
-          : Object.keys(prev)
+          : Object.keys(prev.pages)
               .map(Number)
               .reverse()
-              .find((p) => (prev[p]?.length || 0) > 0);
+              .find((p) => (prev.pages[p]?.length || 0) > 0);
       if (!targetPage) return prev;
-      const list = prev[targetPage] || [];
-      return { ...prev, [targetPage]: list.slice(0, -1) };
+      const list = prev.pages[targetPage] || [];
+      return {
+        docId: prev.docId,
+        pages: { ...prev.pages, [targetPage]: list.slice(0, -1) },
+      };
     });
   };
 
   const handleClearAnnotations = () => {
-    setAnnotationsByPage({});
+    setAnnotationsState({ docId: document?.id, pages: {} });
   };
 
   const totalStrokes = Object.values(annotationsByPage).reduce(

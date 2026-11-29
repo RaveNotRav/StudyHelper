@@ -74,8 +74,23 @@ describe('DOCX parser', () => {
 
     const emptyXml = `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>`;
     const emptyDoc = await createDocxFile(emptyXml, 'empty.docx');
+    expect(ParserErrorCode.EMPTY_TEXT).toBe('EMPTY_TEXT');
     await expect(parseDocx(emptyDoc)).rejects.toMatchObject({
       code: ParserErrorCode.EMPTY_TEXT,
+    });
+
+    const emptyTxt = new File(['   '], 'blank.txt', { type: 'text/plain' });
+    await expect(parseFile(emptyTxt)).rejects.toMatchObject({
+      code: ParserErrorCode.EMPTY_TEXT,
+    });
+
+    const legacyPpt = new File(
+      [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])],
+      'slides.ppt',
+      { type: 'application/vnd.ms-powerpoint' },
+    );
+    await expect(parseFile(legacyPpt)).rejects.toMatchObject({
+      code: ParserErrorCode.UNSUPPORTED_TYPE,
     });
   });
 });

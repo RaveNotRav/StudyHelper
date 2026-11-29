@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { AppShell } from '../../src/AppShell.jsx';
-import { DB_NAME, closeDatabase } from '../../src/db/schema.js';
+import { DB_NAME, closeDatabase, openDatabase } from '../../src/db/schema.js';
 import { listDocuments } from '../../src/db/documents.js';
 import { listQuizResults } from '../../src/db/quizzes.js';
 
@@ -280,23 +280,106 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     expect(saved[1][0].color).toBe('#38bdf8');
     expect(saved[1][0].opacity).toBe(0.35);
 
-    // Zoom control works
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    // Zoom control clamps cleanly between 50% and 200%
+    const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' });
+    const zoomOutBtn = screen.getByRole('button', { name: 'Zoom out' });
+    fireEvent.click(zoomInBtn);
     expect(screen.getByText('125%')).toBeInTheDocument();
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomInBtn);
+    fireEvent.click(zoomInBtn);
+    expect(screen.getByText('200%')).toBeInTheDocument();
+    expect(zoomInBtn).toBeDisabled();
+    for (let i = 0; i < 6; i += 1) fireEvent.click(zoomOutBtn);
+    expect(screen.getByText('50%')).toBeInTheDocument();
+    expect(zoomOutBtn).toBeDisabled();
+
+    // All 5 color swatches are selectable
+    for (const swatch of ['Yellow', 'Emerald', 'Sky Blue', 'Rose', 'Dark Ink']) {
+      fireEvent.click(screen.getByRole('button', { name: `Color ${swatch}` }));
+    }
 
     // Undo removes the stroke
     fireEvent.click(screen.getByRole('button', { name: /Undo annotation/i }));
     expect(await screen.findAllByText('Ready for review')).toHaveLength(2);
 
-    // Draw again with Pen, then verify cascade delete removes localStorage key
+    // Draw a fast 2-point Pen stroke across canvas and verify Eraser hits the midpoint segment
+    canvas1.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Pen' }));
+    fireEvent.pointerDown(canvas1, { clientX: 10, clientY: 50 });
+    fireEvent.pointerMove(canvas1, { clientX: 90, clientY: 50 });
+    fireEvent.pointerUp(canvas1);
+    expect(await screen.findByText('1 annotation')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Eraser' }));
+    fireEvent.pointerDown(canvas1, { clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(canvas1);
+    expect(await screen.findAllByText('Ready for review')).toHaveLength(2);
+
+    // Draw again and verify Clear Annotations + Start Quiz from DocumentViewer
+    fireEvent.click(screen.getByRole('button', { name: 'Pen' }));
+    fireEvent.pointerDown(canvas1, { clientX: 15, clientY: 15 });
+    fireEvent.pointerUp(canvas1);
+    expect(await screen.findByText('1 annotation')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear Annotations/i }));
+    expect(await screen.findAllByText('Ready for review')).toHaveLength(2);
+
+    // Re-add one stroke before leaving to verify cascade delete cleans localStorage + binary blob
     fireEvent.pointerDown(canvas1, { clientX: 10, clientY: 10 });
     fireEvent.pointerUp(canvas1);
     expect(await screen.findByText('1 annotation')).toBeInTheDocument();
 
+    // Launch Start Quiz directly from DocumentViewer toolbar
+    fireEvent.click(screen.getByRole('button', { name: /Start Quiz/i }));
+    expect(screen.getByRole('dialog', { name: /Configure Quiz/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+
     fireEvent.click(screen.getByRole('button', { name: /Back to Library/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Delete Desktop_Study_Notes/i }));
-    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+    // Upload a second lesson (.txt) and verify multi-select Start Quiz (2 selected)
+    const secondTxt = new File(
+      ['Cache Memory stores frequently accessed instructions near the CPU.'],
+      'Cache_Notes.txt',
+      { type: 'text/plain' },
+    );
+    fireEvent.change(screen.getByTestId('file-upload-input'), {
+      target: { files: [secondTxt] },
+    });
+    expect(await screen.findByText('Cache_Notes')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select Desktop_Study_Notes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select Cache_Notes' }));
+    expect(screen.getByRole('button', { name: /Start Quiz \(2 selected\)/i })).toBeInTheDocument();
+
+    // Verify cascade delete removes document, files-store entry in IndexedDB, and localStorage annotations
+    const docId = storedDocs[0].id;
+    const readFileRecord = async (id) => {
+      const db = await openDatabase();
+      return new Promise((resolve, reject) => {
+        const req = db.transaction('files', 'readonly').objectStore('files').get(id);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => reject(req.error);
+      });
+    };
+    expect(await readFileRecord(docId)).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Delete Desktop_Study_Notes/i }));
+    await waitFor(async () => {
+      expect(await readFileRecord(docId)).toBeNull();
+    });
     expect(window.localStorage.getItem(storageKey)).toBeNull();
+
+    // Clean up second doc
+    fireEvent.click(screen.getByRole('button', { name: /Delete Cache_Notes/i }));
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
   }, 30000);
 });

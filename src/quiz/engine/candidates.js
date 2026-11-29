@@ -160,10 +160,21 @@ export function generatePools(options) {
       420,
       Math.max(36, attemptBase * 4 + topics.length * 10),
     );
+    const targetCandidates = Math.max(attemptBase * 2, 24);
+    const minAttempts = Math.max(topics.length, Math.min(attempts, 24));
+    const maxStaleStreak = Math.max(32, topics.length * 2);
     const candidates = [];
     const seen = new Set();
+    let staleStreak = 0;
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (
+        attempt >= minAttempts &&
+        (candidates.length >= targetCandidates ||
+          (attempt >= 40 && staleStreak >= maxStaleStreak))
+      ) {
+        break;
+      }
       const topic = topics.length > 0 ? topics[attempt % topics.length] : undefined;
       const candidate = buildCandidate(type, facts, enumerations, formulas, {
         seed: `${seed}:${type}:${attempt}`,
@@ -173,6 +184,7 @@ export function generatePools(options) {
         singleWordOnly,
       });
       if (!candidate) {
+        staleStreak += 1;
         continue;
       }
 
@@ -180,9 +192,11 @@ export function generatePools(options) {
         answerKey(candidate),
       )}`;
       if (seen.has(key)) {
+        staleStreak += 1;
         continue;
       }
       seen.add(key);
+      staleStreak = 0;
       candidates.push(candidate);
     }
 

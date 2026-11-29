@@ -19,7 +19,7 @@ const COUNT_PRESETS = [10, 20, 30];
  *   open: boolean,
  *   selectedDocuments: Array<object>,
  *   onClose: () => void,
- *   onGenerate: (config: { difficulty: 'easy' | 'medium' | 'hard', count: number, mode: string }) => void
+ *   onGenerate: (config: { difficulty: 'easy' | 'medium' | 'hard', count: number, mode: string, previewFallback?: object | null }) => void
  * }} props
  */
 export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }) {
@@ -37,17 +37,19 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
     return { parsedText: combinedText };
   }, [selectedDocuments]);
 
-  const availableCount = useMemo(() => {
-    if (!open || !quizInput) return 0;
-    const preview30 = generateQuiz(quizInput, {
+  const previewQuiz = useMemo(() => {
+    if (!open || !quizInput) return null;
+    return generateQuiz(quizInput, {
       mode,
       count: 30,
       difficulty,
       seed: 1,
       strictCoreMixed: mode === 'mixed',
     });
-    return preview30.totalValidQuestions ?? preview30.questions?.length ?? 0;
   }, [open, quizInput, mode, difficulty]);
+
+  const availableCount =
+    previewQuiz?.totalValidQuestions ?? previewQuiz?.questions?.length ?? 0;
 
   useEffect(() => {
     if (!open) return;
@@ -225,7 +227,14 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
             type="button"
             className="neu-btn neu-btn-primary"
             disabled={availableCount === 0}
-            onClick={() => onGenerate({ difficulty, count: clampedCount, mode })}
+            onClick={() =>
+              onGenerate({
+                difficulty,
+                count: clampedCount,
+                mode,
+                previewFallback: previewQuiz,
+              })
+            }
           >
             <Play size={16} />
             Generate Quiz
