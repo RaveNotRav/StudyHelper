@@ -117,7 +117,11 @@ function buildTermChoiceQuestion(definitions, options) {
   const eligible = topic
     ? usable.filter((d) => d.topic?.toLowerCase() === topic.toLowerCase())
     : usable;
-  const target = random.pick(eligible.length > 0 ? eligible : usable);
+  const pickFrom = eligible.length > 0 ? eligible : usable;
+  const target =
+    Number.isInteger(options.targetIndex) && pickFrom.length > 0
+      ? pickFrom[options.targetIndex % pickFrom.length]
+      : random.pick(pickFrom);
   if (!target) {
     return null;
   }
@@ -182,7 +186,11 @@ function buildDefinitionQuestion(definitions, options) {
   }
 
   const usable = group.items.filter((definition) => !hasDefinitionLeak(definition));
-  const target = random.pick(usable.length > 0 ? usable : group.items);
+  const pickFrom = usable.length > 0 ? usable : group.items;
+  const target =
+    Number.isInteger(options.targetIndex) && pickFrom.length > 0
+      ? pickFrom[options.targetIndex % pickFrom.length]
+      : random.pick(pickFrom);
   if (!target) {
     return null;
   }

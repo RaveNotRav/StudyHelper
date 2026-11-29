@@ -44,6 +44,7 @@ export {
   BOILERPLATE_TERM,
   IMPERATIVE_EXERCISE_START,
   parseDefinition,
+  PREDICATE_VERB_START,
   PSEUDOCODE_MARKER,
   SCRIPTURE_CITATION,
 } from './definitions.js';
@@ -170,4 +171,92 @@ export function extractFacts(text) {
  */
 export function extractDefinitions(text) {
   return extractFacts(text).filter((fact) => fact.kind === 'definition');
+}
+
+const SYNTH_VERB_PATTERN =
+  /^(?:The\s+|An?\s+)?(?<subject>[A-Z][A-Za-z0-9'-]+(?:\s+[A-Za-z0-9'()-]+){0,4})\s+(?<predicate>(?:uses?|requires?|produces?|allows?|enables?|supports?|ensures?|operates?|reduces?|improves?|increases?|decreases?|separates?|combines?|breaks?|divides?|maps?|reads?|writes?|fetches?|decodes?|evaluates?|organizes?|contains?|includes?|uses|relies\s+on|depends\s+on|refers\s+to|consists\s+of|can\s+[a-z]+|must\s+[a-z]+|helps?\s+[a-z]+)\s+.+)$/u;
+
+const SYNTH_BLOCKED_SUBJECT =
+  /^(?:This|That|These|Those|It|They|There|Here|We|You|One|Some|Many|Most|All|Each|Every|However|Therefore|Thus|Hence|Furthermore|Moreover|Additionally|Finally|First|Second|Third|In|On|At|For|With|From|By|As|If|When|While|Although|Because|Since|After|Before)\b/iu;
+
+/**
+ * Deterministically synthesize concept-fact definition records from clean factual
+ * sentences and enumerations so conceptual builders have full coverage on factual lessons.
+ *
+ * @param {Array<object>} facts
+ * @param {Array<object>} [enumerations]
+ * @returns {Array<object>}
+ */
+export function synthesizeConceptDefinitions(facts, enumerations = []) {
+  const existingTerms = new Set(
+    facts
+      .filter((f) => f.kind === 'definition' && f.term)
+      .map((f) => f.term.toLowerCase().trim()),
+  );
+  const synthesized = [];
+
+  for (const fact of facts) {
+    if (fact.kind !== 'fact' || !fact.statement) continue;
+    const cleaned = stripQuoteAttribution(fact.statement).replace(/[.!?]+$/u, '').trim();
+    if (
+      hasUnbalancedDelimiters(cleaned) ||
+      BOILERPLATE_TERM.test(cleaned) ||
+      SCRIPTURE_CITATION.test(cleaned) ||
+      PSEUDOCODE_MARKER.test(cleaned) ||
+      containsExcludedContent(cleaned)
+    ) {
+      continue;
+    }
+
+    const match = cleaned.match(SYNTH_VERB_PATTERN);
+    if (!match?.groups) continue;
+
+    const term = match.groups.subject.replace(/^(?:the|a|an)\s+/iu, '').trim();
+    const definition = match.groups.predicate.trim();
+    const defWords = definition.split(/\s+/u).filter((w) => /[a-z0-9]/iu.test(w));
+    if (
+      !term ||
+      term.length < 2 ||
+      term.length > 60 ||
+      SYNTH_BLOCKED_SUBJECT.test(term) ||
+      BOILERPLATE_TERM.test(term) ||
+      defWords.length < 3 ||
+      existingTerms.has(term.toLowerCase())
+    ) {
+      continue;
+    }
+
+    existingTerms.add(term.toLowerCase());
+    synthesized.push({
+      kind: 'definition',
+      term,
+      definition,
+      statement: fact.statement,
+      topic: fact.topic || 'General',
+    });
+  }
+
+  for (const item of Array.isArray(enumerations) ? enumerations : []) {
+    if (!item?.term || !Array.isArray(item.items) || item.items.length < 2) continue;
+    const term = String(item.term).trim();
+    if (
+      !term ||
+      BOILERPLATE_TERM.test(term) ||
+      containsExcludedContent(term) ||
+      existingTerms.has(term.toLowerCase())
+    ) {
+      continue;
+    }
+    const definition = `includes ${item.items.join(', ')}`;
+    existingTerms.add(term.toLowerCase());
+    synthesized.push({
+      kind: 'definition',
+      term,
+      definition,
+      statement: item.statement || `${term} ${definition}.`,
+      topic: item.topic || 'General',
+    });
+  }
+
+  return [...facts, ...synthesized];
 }

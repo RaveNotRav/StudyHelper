@@ -253,4 +253,55 @@ describe('live-testing extraction & hygiene regressions', () => {
     expect(qualityResult.clean).toBe(false);
     expect(qualityResult.issues.map((i) => i.code)).toContain('unbalanced_delimiters');
   });
+
+  it('exits title/cover & outcome skips on single-word headings and generates 30 questions across easy, medium, and hard for Computer Architecture modules', () => {
+    const compArchModule = [
+      'Module 1: Computer Architecture and Computer Organization',
+      'Computer Architecture refers to the attributes of a system visible to a programmer.',
+      'Learning Outcomes',
+      '- Distinguish computer architecture from computer organization.',
+      'Architecture',
+      'Instruction Set Architecture defines the machine language interface between software and hardware.',
+      'Microarchitecture describes the physical implementation of an instruction set inside a processor.',
+      'Computer Organization refers to the operational units and their interconnections.',
+      'Control Unit directs the operation of the processor using timing signals.',
+      'Arithmetic Logic Unit (ALU) performs arithmetic calculations and logical operations.',
+      'Memory',
+      'Cache Memory stores frequently accessed instructions and data close to the processor.',
+      'Main Memory stores active programs and working data for direct processor access.',
+      'Virtual Memory maps logical program addresses to physical memory frames.',
+      'Registers are ultra-fast storage locations inside the central processing unit.',
+      'Program Counter holds the memory address of the next instruction to fetch.',
+      'Instruction Register holds the currently fetched machine instruction during execution.',
+      'Pipelining',
+      'Pipelining is a technique that overlaps multiple instruction stages to increase throughput.',
+      'System Bus connects the processor, memory, and peripheral devices for data transfer.',
+      'Clock Cycle is the smallest interval of time governed by the system clock.',
+      'Interrupt is a signal that temporarily suspends normal execution for an urgent event.',
+      'Direct Memory Access (DMA) transfers blocks of data between peripherals and main memory.',
+      'Locality of Reference describes the tendency of a processor to reuse nearby memory locations.',
+    ].join('\n');
+
+    const filtered = filterLessonText(compArchModule);
+    expect(filtered).toContain('Computer Architecture refers to');
+    expect(filtered).toContain('Instruction Set Architecture defines');
+    expect(filtered).toContain('Cache Memory stores');
+    expect(filtered).toContain('Pipelining is a technique');
+    expect(filtered).not.toContain('Distinguish computer architecture');
+
+    for (const difficulty of ['easy', 'medium', 'hard']) {
+      const quiz = generateQuiz(compArchModule, {
+        mode: 'mixed',
+        count: 30,
+        difficulty,
+        seed: 1,
+      });
+      expect(quiz.questions).toHaveLength(30);
+      const types = new Set(quiz.questions.map((q) => q.type));
+      expect(types.has('multiple_choice')).toBe(true);
+      expect(types.has('true_false')).toBe(true);
+      expect(types.has('identification')).toBe(true);
+      expect(types.has('fill_in_blank')).toBe(true);
+    }
+  });
 });

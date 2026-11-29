@@ -44,16 +44,17 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
       count: 30,
       difficulty,
       seed: 1,
+      strictCoreMixed: mode === 'mixed',
     });
     return preview30.totalValidQuestions ?? preview30.questions?.length ?? 0;
   }, [open, quizInput, mode, difficulty]);
 
   useEffect(() => {
     if (!open) return;
-    if (availableCount > 0 && count > availableCount) {
-      setCount(availableCount);
+    if (availableCount > 0) {
+      setCount(availableCount >= 30 ? 30 : availableCount);
     }
-  }, [open, availableCount, count]);
+  }, [open, availableCount, selectedDocuments]);
 
   if (!open) return null;
 

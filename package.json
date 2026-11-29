@@ -51,6 +51,7 @@
   "build": {
     "appId": "com.studyhelper.app",
     "productName": "StudyHelper",
+    "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "dist-electron"
     },

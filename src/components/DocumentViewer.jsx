@@ -1,0 +1,722 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Eraser,
+  Highlighter,
+  MousePointer,
+  PenTool,
+  Play,
+  RotateCcw,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { getFile } from '../db/files.js';
+import { loadPdfjs } from '../parsers/pdf.js';
+
+export const ANNOTATION_STORAGE_PREFIX = 'studyhelper:annotations:';
+
+const COLOR_SWATCHES = [
+  { id: 'yellow', label: 'Yellow', hex: '#facc15' },
+  { id: 'emerald', label: 'Emerald', hex: '#4ade80' },
+  { id: 'sky', label: 'Sky Blue', hex: '#38bdf8' },
+  { id: 'rose', label: 'Rose', hex: '#fb7185' },
+  { id: 'ink', label: 'Dark Ink', hex: '#1e293b' },
+];
+
+const LINES_PER_TEXT_PAGE = 14;
+
+/**
+ * Convert any uploaded document (.pdf, .pptx, .docx, .txt) into one unified
+ * standardized study sheet list.
+ *
+ * @param {object} document
+ * @param {number} pdfPageCount
+ * @returns {Array<{ pageNumber: number, title: string, lines: string[], images: Blob[], isPdfCanvas: boolean }>}
+ */
+export function buildUnifiedStudyPages(document, pdfPageCount = 0) {
+  if (!document) return [];
+  const docTitle = document.title || 'Study Material';
+
+  if (document.fileType === 'pdf' && pdfPageCount > 0) {
+    return Array.from({ length: pdfPageCount }, (_, idx) => ({
+      pageNumber: idx + 1,
+      title: `${docTitle} — Page ${idx + 1}`,
+      lines: [],
+      images: [],
+      isPdfCanvas: true,
+    }));
+  }
+
+  if (Array.isArray(document.slides) && document.slides.length > 0) {
+    return document.slides.map((slide, idx) => {
+      const rawText = typeof slide.text === 'string' ? slide.text : slide.content || '';
+      const lines = Array.isArray(slide.lines)
+        ? slide.lines.filter(Boolean)
+        : rawText.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
+      return {
+        pageNumber: idx + 1,
+        title: slide.title || `${docTitle} — Section ${idx + 1}`,
+        lines,
+        images: Array.isArray(slide.images) ? slide.images : [],
+        isPdfCanvas: false,
+      };
+    });
+  }
+
+  const allLines = String(document.parsedText || '')
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (allLines.length === 0) {
+    return [{ pageNumber: 1, title: docTitle, lines: ['No readable text available.'], images: [], isPdfCanvas: false }];
+  }
+
+  const pages = [];
+  for (let i = 0; i < allLines.length; i += LINES_PER_TEXT_PAGE) {
+    const chunk = allLines.slice(i, i + LINES_PER_TEXT_PAGE);
+    pages.push({
+      pageNumber: pages.length + 1,
+      title: pages.length === 0 ? docTitle : `${docTitle} — Part ${pages.length + 1}`,
+      lines: chunk,
+      images: [],
+      isPdfCanvas: false,
+    });
+  }
+  return pages;
+}
+
+/**
+ * Safely load saved stroke annotations from localStorage.
+ *
+ * @param {string} docId
+ * @returns {Record<number, Array<{ tool: string, color: string, lineWidth: number, opacity: number, points: Array<{ x: number, y: number }> }>>}
+ */
+function loadSavedAnnotations(docId) {
+  try {
+    const raw = window.localStorage.getItem(`${ANNOTATION_STORAGE_PREFIX}${docId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Render one standardized Study Sheet Card with PDF/text content and
+ * a normalized HTML5 annotation canvas overlay.
+ */
+function StudySheetCard({
+  page,
+  totalPages,
+  zoom,
+  pdfDoc,
+  tool,
+  color,
+  strokes,
+  onAddStroke,
+  onEraseAt,
+}) {
+  const pdfCanvasRef = useRef(null);
+  const overlayCanvasRef = useRef(null);
+  const cardRef = useRef(null);
+  const activeStrokeRef = useRef(null);
+  const [imageUrls, setImageUrls] = useState([]);
+  const [cardSize, setCardSize] = useState({ width: 860, height: 600 });
+
+  // Manage Object URLs for embedded slide/docx images
+  useEffect(() => {
+    if (!page.images || page.images.length === 0 || typeof URL?.createObjectURL !== 'function') {
+      setImageUrls([]);
+      return undefined;
+    }
+    const urls = page.images
+      .filter((img) => img instanceof Blob)
+      .map((blob) => URL.createObjectURL(blob));
+    setImageUrls(urls);
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [page.images]);
+
+  // Render PDF page canvas when in PDF mode
+  useEffect(() => {
+    if (!page.isPdfCanvas || !pdfDoc || !pdfCanvasRef.current) return undefined;
+    let cancelled = false;
+    let renderTask = null;
+
+    (async () => {
+      try {
+        const pdfPage = await pdfDoc.getPage(page.pageNumber);
+        if (cancelled) return;
+        const baseViewport = pdfPage.getViewport({ scale: 1 });
+        const targetWidth = Math.max(320, 800 * zoom);
+        const scale = targetWidth / Math.max(1, baseViewport.width);
+        const viewport = pdfPage.getViewport({ scale });
+        const canvas = pdfCanvasRef.current;
+        if (!canvas) return;
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        renderTask = pdfPage.render({ canvasContext: ctx, viewport });
+        await renderTask.promise;
+      } catch {
+        // Ignore cancelled or headless render errors
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try {
+        renderTask?.cancel?.();
+      } catch {
+        // Ignore cancellation errors
+      }
+    };
+  }, [page.isPdfCanvas, page.pageNumber, pdfDoc, zoom]);
+
+  // Keep overlay canvas dimensions synced to card size
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return undefined;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setCardSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(syncSize);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    return undefined;
+  }, [zoom, page.lines.length, imageUrls.length]);
+
+  const drawStrokes = useCallback(
+    (strokeList, liveStroke = null) => {
+      const canvas = overlayCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext?.('2d');
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const all = liveStroke ? [...strokeList, liveStroke] : strokeList;
+
+      for (const stroke of all) {
+        if (!stroke.points || stroke.points.length === 0) continue;
+        ctx.save();
+        ctx.strokeStyle = stroke.color;
+        ctx.lineWidth = stroke.lineWidth * zoom;
+        ctx.globalAlpha = stroke.opacity;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        const first = stroke.points[0];
+        ctx.moveTo(first.x * canvas.width, first.y * canvas.height);
+        if (stroke.points.length === 1) {
+          ctx.lineTo(first.x * canvas.width + 0.1, first.y * canvas.height + 0.1);
+        } else {
+          for (let i = 1; i < stroke.points.length; i += 1) {
+            ctx.lineTo(stroke.points[i].x * canvas.width, stroke.points[i].y * canvas.height);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    },
+    [zoom],
+  );
+
+  useEffect(() => {
+    drawStrokes(strokes);
+  }, [strokes, cardSize, drawStrokes]);
+
+  const toNormalizedPoint = (event) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width || 1;
+    const height = rect.height || 1;
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / height)),
+    };
+  };
+
+  const handlePointerDown = (event) => {
+    if (tool === 'read') return;
+    event.preventDefault();
+    const pt = toNormalizedPoint(event);
+    if (tool === 'eraser') {
+      onEraseAt(page.pageNumber, pt);
+      activeStrokeRef.current = { tool: 'eraser' };
+      return;
+    }
+    const isHighlighter = tool === 'highlighter';
+    const nextStroke = {
+      tool,
+      color,
+      lineWidth: isHighlighter ? 20 : 3,
+      opacity: isHighlighter ? 0.35 : 1.0,
+      points: [pt],
+    };
+    activeStrokeRef.current = nextStroke;
+    drawStrokes(strokes, nextStroke);
+  };
+
+  const handlePointerMove = (event) => {
+    const active = activeStrokeRef.current;
+    if (!active) return;
+    const pt = toNormalizedPoint(event);
+    if (active.tool === 'eraser') {
+      onEraseAt(page.pageNumber, pt);
+      return;
+    }
+    active.points.push(pt);
+    drawStrokes(strokes, active);
+  };
+
+  const handlePointerUp = () => {
+    const active = activeStrokeRef.current;
+    if (!active) return;
+    activeStrokeRef.current = null;
+    if (active.tool !== 'eraser' && active.points?.length > 0) {
+      onAddStroke(page.pageNumber, active);
+    }
+  };
+
+  const sheetWidth = Math.round(860 * zoom);
+
+  return (
+    <article
+      ref={cardRef}
+      className="neu-card"
+      data-testid={`study-page-${page.pageNumber}`}
+      style={{
+        position: 'relative',
+        width: '100%',
+        maxWidth: sheetWidth,
+        margin: '0 auto',
+        padding: '1.5rem 2rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '1rem',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Unified Sheet Header */}
+      <header
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '0.75rem',
+          paddingBottom: '0.75rem',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+      >
+        <h3 style={{ fontSize: `${Math.max(0.95, 1.05 * zoom)}rem`, fontWeight: 700, lineHeight: 1.3 }}>
+          {page.title}
+        </h3>
+        <span className="neu-badge neu-badge-blue" style={{ flexShrink: 0 }}>
+          Study Page {page.pageNumber} of {totalPages}
+        </span>
+      </header>
+
+      {/* Standardized Sheet Body */}
+      {page.isPdfCanvas ? (
+        <div style={{ display: 'flex', justifyContent: 'center', overflowX: 'auto' }}>
+          <canvas
+            ref={pdfCanvasRef}
+            style={{ maxWidth: '100%', height: 'auto', borderRadius: 10 }}
+          />
+        </div>
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+            fontSize: `${Math.max(0.88, 0.98 * zoom)}rem`,
+            lineHeight: 1.65,
+            maxWidth: '72ch',
+            userSelect: tool === 'read' ? 'text' : 'none',
+            WebkitUserSelect: tool === 'read' ? 'text' : 'none',
+          }}
+        >
+          {page.lines.map((line, idx) => {
+            const isBullet = /^[•▪◦■✓➢❑\-*]\s+/u.test(line);
+            return (
+              <p
+                key={idx}
+                style={{
+                  margin: 0,
+                  paddingLeft: isBullet ? '1rem' : 0,
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {line}
+              </p>
+            );
+          })}
+
+          {imageUrls.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.5rem' }}>
+              {imageUrls.map((url, idx) => (
+                <img
+                  key={url}
+                  src={url}
+                  alt={`Study figure ${idx + 1}`}
+                  style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 12, objectFit: 'contain' }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Unified Sheet Footer */}
+      <footer
+        style={{
+          paddingTop: '0.6rem',
+          borderTop: '1px solid var(--border-subtle)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          fontSize: '0.78rem',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <span>Unified Study Sheet</span>
+        <span>
+          {strokes.length > 0 ? `${strokes.length} annotation${strokes.length === 1 ? '' : 's'}` : 'Ready for review'}
+        </span>
+      </footer>
+
+      {/* Review-Only Normalized Annotation Canvas Overlay */}
+      <canvas
+        ref={overlayCanvasRef}
+        className="study-annotation-canvas"
+        data-testid={`study-annotation-canvas-${page.pageNumber}`}
+        width={cardSize.width}
+        height={cardSize.height}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: tool === 'read' ? 'none' : 'auto',
+          cursor:
+            tool === 'pen' || tool === 'highlighter'
+              ? 'crosshair'
+              : tool === 'eraser'
+                ? 'cell'
+                : 'default',
+          touchAction: tool === 'read' ? 'auto' : 'none',
+        }}
+      />
+    </article>
+  );
+}
+
+/**
+ * Unified In-App Study Material Viewer with Review-Only Pen & Highlighter Canvas Toolkit.
+ *
+ * @param {{
+ *   document: object,
+ *   onBackToLibrary: () => void,
+ *   onStartQuiz: (docId: string) => void
+ * }} props
+ */
+export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
+  const [tool, setTool] = useState('read');
+  const [color, setColor] = useState(COLOR_SWATCHES[0].hex);
+  const [zoom, setZoom] = useState(1);
+  const [pdfDoc, setPdfDoc] = useState(null);
+  const [pdfPageCount, setPdfPageCount] = useState(0);
+  const [annotationsByPage, setAnnotationsByPage] = useState(() =>
+    loadSavedAnnotations(document?.id),
+  );
+  const [lastAnnotatedPage, setLastAnnotatedPage] = useState(1);
+
+  useEffect(() => {
+    setAnnotationsByPage(loadSavedAnnotations(document?.id));
+  }, [document?.id]);
+
+  // Persist offline annotations in localStorage
+  useEffect(() => {
+    if (!document?.id) return;
+    try {
+      window.localStorage.setItem(
+        `${ANNOTATION_STORAGE_PREFIX}${document.id}`,
+        JSON.stringify(annotationsByPage),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [document?.id, annotationsByPage]);
+
+  // Load PDF binary from IndexedDB when available in browser/Electron
+  useEffect(() => {
+    setPdfDoc(null);
+    setPdfPageCount(0);
+    if (!document?.id || document.fileType !== 'pdf' || typeof DOMMatrix === 'undefined') {
+      return undefined;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const record = await getFile(document.id);
+        if (cancelled || !record?.blob) return;
+        const pdfjs = await loadPdfjs();
+        const data = new Uint8Array(await record.blob.arrayBuffer());
+        const loaded = await pdfjs.getDocument({
+          data,
+          useWorkerFetch: false,
+          isEvalSupported: false,
+          disableFontFace: true,
+          verbosity: 0,
+        }).promise;
+        if (!cancelled) {
+          setPdfDoc(loaded);
+          setPdfPageCount(loaded.numPages || 0);
+        }
+      } catch {
+        // Fall back seamlessly to unified text study sheets
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [document?.id, document?.fileType]);
+
+  const pages = useMemo(
+    () => buildUnifiedStudyPages(document, pdfPageCount),
+    [document, pdfPageCount],
+  );
+
+  const handleAddStroke = useCallback((pageNumber, stroke) => {
+    setLastAnnotatedPage(pageNumber);
+    setAnnotationsByPage((prev) => ({
+      ...prev,
+      [pageNumber]: [...(prev[pageNumber] || []), stroke],
+    }));
+  }, []);
+
+  const handleEraseAt = useCallback((pageNumber, point) => {
+    const hitRadius = 0.035;
+    setAnnotationsByPage((prev) => {
+      const existing = prev[pageNumber];
+      if (!existing || existing.length === 0) return prev;
+      const filtered = existing.filter(
+        (stroke) =>
+          !stroke.points?.some(
+            (p) => Math.hypot(p.x - point.x, p.y - point.y) <= hitRadius,
+          ),
+      );
+      if (filtered.length === existing.length) return prev;
+      return { ...prev, [pageNumber]: filtered };
+    });
+  }, []);
+
+  const handleUndo = () => {
+    setAnnotationsByPage((prev) => {
+      const targetPage =
+        (prev[lastAnnotatedPage]?.length || 0) > 0
+          ? lastAnnotatedPage
+          : Object.keys(prev)
+              .map(Number)
+              .reverse()
+              .find((p) => (prev[p]?.length || 0) > 0);
+      if (!targetPage) return prev;
+      const list = prev[targetPage] || [];
+      return { ...prev, [targetPage]: list.slice(0, -1) };
+    });
+  };
+
+  const handleClearAnnotations = () => {
+    setAnnotationsByPage({});
+  };
+
+  const totalStrokes = Object.values(annotationsByPage).reduce(
+    (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+    0,
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', maxWidth: 1120, width: '100%', margin: '0 auto' }}>
+      {/* Sticky Review-Only Annotation & Study Toolbar */}
+      <div
+        className="neu-card"
+        role="toolbar"
+        aria-label="Study Material Review Toolbar"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
+          padding: '0.85rem 1.15rem',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.75rem',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="neu-btn"
+            style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem' }}
+            onClick={onBackToLibrary}
+          >
+            <ArrowLeft size={15} />
+            Back to Library
+          </button>
+
+          <span className="neu-badge neu-badge-blue">
+            {String(document?.fileType || 'doc').toUpperCase()} · {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
+          </span>
+        </div>
+
+        {/* Pen & Highlighter Mode Tools */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          {[
+            { id: 'read', label: 'Read / Scroll', icon: MousePointer },
+            { id: 'pen', label: 'Pen', icon: PenTool },
+            { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
+            { id: 'eraser', label: 'Eraser', icon: Eraser },
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`neu-btn ${tool === id ? 'active' : ''}`}
+              aria-pressed={tool === id}
+              style={{
+                padding: '0.45rem 0.75rem',
+                fontSize: '0.82rem',
+                border: tool === id ? '2px solid var(--accent-blue)' : undefined,
+              }}
+              onClick={() => setTool(id)}
+            >
+              <Icon size={15} />
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Color Swatches */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }} aria-label="Annotation colors">
+          {COLOR_SWATCHES.map((swatch) => (
+            <button
+              key={swatch.id}
+              type="button"
+              aria-label={`Color ${swatch.label}`}
+              aria-pressed={color === swatch.hex}
+              title={swatch.label}
+              onClick={() => setColor(swatch.hex)}
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                background: swatch.hex,
+                border: color === swatch.hex ? '3px solid var(--accent-blue)' : '2px solid var(--border-subtle)',
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            />
+          ))}
+        </div>
+
+        {/* Undo, Clear, Zoom, Start Quiz */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="neu-btn"
+            style={{ padding: '0.45rem 0.7rem', fontSize: '0.82rem' }}
+            disabled={totalStrokes === 0}
+            onClick={handleUndo}
+            aria-label="Undo annotation"
+          >
+            <Undo2 size={15} />
+            Undo
+          </button>
+
+          <button
+            type="button"
+            className="neu-btn neu-btn-danger"
+            style={{ padding: '0.45rem 0.7rem', fontSize: '0.82rem' }}
+            disabled={totalStrokes === 0}
+            onClick={handleClearAnnotations}
+          >
+            <RotateCcw size={15} />
+            Clear Annotations
+          </button>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+            <button
+              type="button"
+              className="neu-btn neu-btn-icon"
+              style={{ width: 32, height: 32 }}
+              disabled={zoom <= 0.5}
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+              aria-label="Zoom out"
+            >
+              <ZoomOut size={14} />
+            </button>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, minWidth: 42, textAlign: 'center' }}>
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              className="neu-btn neu-btn-icon"
+              style={{ width: 32, height: 32 }}
+              disabled={zoom >= 2}
+              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={14} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="neu-btn neu-btn-primary"
+            style={{ padding: '0.48rem 0.9rem', fontSize: '0.84rem' }}
+            onClick={() => onStartQuiz(document.id)}
+          >
+            <Play size={15} />
+            Start Quiz
+          </button>
+        </div>
+      </div>
+
+      {/* Unified Study Sheets List */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', paddingBottom: '2rem' }}>
+        {pages.map((page) => (
+          <StudySheetCard
+            key={page.pageNumber}
+            page={page}
+            totalPages={pages.length}
+            zoom={zoom}
+            pdfDoc={pdfDoc}
+            tool={tool}
+            color={color}
+            strokes={annotationsByPage[page.pageNumber] || []}
+            onAddStroke={handleAddStroke}
+            onEraseAt={handleEraseAt}
+          />
+        ))}
+      </section>
+    </div>
+  );
+}

@@ -76,6 +76,12 @@ const WEAK_DEFINITION_START =
 const DEFINITION_END_FRAGMENT =
   /\b(?:a|an|the|of|to|in|on|at|by|for|from|with|and|or|but|as|is|are|was|were|when|where|which|who|that|because)\s*[.!?]?$/iu;
 
+export const PREDICATE_VERB_START =
+  /^(?:consists?\s+of|comprises?|describes?|represents?|deals?\s+with|focuses?\s+on|involves?|concerns?|handles?|manages?|controls?|executes?|performs?|stores?|connects?|transfers?|translates?|provides?|determines?|measures?)\b/iu;
+
+const PREDICATE_DEFINITION_PATTERN =
+  /^(?<term>[A-Z][A-Za-z0-9\s'()-]{2,65}?)\s+(?<definition>(?:consists?\s+of|comprises?|describes?|represents?|deals?\s+with|focuses?\s+on|involves?|concerns?|handles?|manages?|controls?|executes?|performs?|stores?|connects?|transfers?|translates?|provides?|determines?|measures?)\s+.+)$/iu;
+
 const DEFINITION_PATTERNS = [
   /^(?<term>.+?)\s+(?:is|are)\s+(?:defined\s+as|known\s+as)\s+(?<definition>.+)$/iu,
   /^(?<term>.+?)\s+(?:refers?\s+to|means)\s+(?<definition>.+)$/iu,
@@ -226,7 +232,7 @@ function isValidTerm(term) {
  * @param {string} definition
  * @returns {boolean}
  */
-function isValidDefinition(definition) {
+function isValidDefinition(definition, allowPredicateVerb = false) {
   const words = definition.split(/\s+/u).filter((word) => /[a-z0-9]/iu.test(word));
 
   return (
@@ -234,7 +240,7 @@ function isValidDefinition(definition) {
     words.length >= 3 &&
     !definition.endsWith('?') &&
     !definition.endsWith(':') &&
-    !WEAK_DEFINITION_START.test(definition) &&
+    (allowPredicateVerb || !WEAK_DEFINITION_START.test(definition)) &&
     !IMPERATIVE_EXERCISE_START.test(definition) &&
     !SCRIPTURE_CITATION.test(definition) &&
     !PSEUDOCODE_MARKER.test(definition) &&
@@ -279,6 +285,15 @@ export function parseDefinition(value) {
     const definition = normalizeDefinition(match.groups.definition, term);
 
     if (isValidTerm(term) && isValidDefinition(definition)) {
+      return { kind: 'definition', term, definition, statement: cleanedStatement };
+    }
+  }
+
+  const predicateMatch = cleanedStatement.match(PREDICATE_DEFINITION_PATTERN);
+  if (predicateMatch?.groups) {
+    const term = normalizeTerm(predicateMatch.groups.term);
+    const definition = normalizeDefinition(predicateMatch.groups.definition, term);
+    if (isValidTerm(term) && isValidDefinition(definition, true)) {
       return { kind: 'definition', term, definition, statement: cleanedStatement };
     }
   }

@@ -1,6 +1,12 @@
 import { normalizeWhitespace } from '../extraction/text.js';
+import { PREDICATE_VERB_START } from '../extraction/definitions.js';
 import { isPluralTerm, termWithArticle, wordCount } from './text.js';
 import { normalizeFacts } from './topics.js';
+
+const FINITE_PREDICATE_START = new RegExp(
+  `${PREDICATE_VERB_START.source}|^(?:uses?|requires?|produces?|allows?|enables?|supports?|ensures?|operates?|reduces?|improves?|increases?|decreases?|separates?|combines?|breaks?|divides?|maps?|reads?|writes?|fetches?|decodes?|evaluates?|organizes?|contains?|includes?|relies\\s+on|depends\\s+on|refers\\s+to|can\\s+[a-z]+|must\\s+[a-z]+|helps?\\s+[a-z]+)\\b`,
+  'iu',
+);
 
 const VERB_NEGATIONS = [
   [/\ballows?\b/giu, (verb) => (verb.endsWith('s') ? 'does not allow' : 'do not allow')],
@@ -41,10 +47,14 @@ export function statementFor(definition) {
   if (
     statement &&
     !statement.includes(':') &&
-    /\s(?:is|are)\s/iu.test(statement) &&
+    (/\s(?:is|are)\s/iu.test(statement) || FINITE_PREDICATE_START.test(definition.definition)) &&
     /[.!?]$/u.test(statement)
   ) {
     return statement;
+  }
+
+  if (FINITE_PREDICATE_START.test(definition.definition)) {
+    return `${termWithArticle(definition.term, { capitalize: true })} ${definition.definition}.`;
   }
 
   return `${termWithArticle(definition.term, { capitalize: true })} ${getCopula(definition)} ${definition.definition}.`;
@@ -56,6 +66,9 @@ export function statementFor(definition) {
  * @returns {string}
  */
 export function falseStatementFor(definition, other) {
+  if (FINITE_PREDICATE_START.test(other.definition)) {
+    return `${termWithArticle(definition.term, { capitalize: true })} ${other.definition}.`;
+  }
   return `${termWithArticle(definition.term, { capitalize: true })} ${getCopula(definition)} ${other.definition}.`;
 }
 

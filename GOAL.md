@@ -53,3 +53,14 @@
   - All `multiple_choice` items provide 4 distinct, parallel-structure, lesson-sourced options.
   - All `false` items in `true_false` use controlled entity/property swaps from the lesson (no naive `"not"` insertions).
   - Zero hardcoded file-specific rules or overfitting to fixture names.
+
+## 7. Multi-Format Support (`.pdf`, `.pptx`, `.docx`, `.txt`) & 30-Question Default Guarantee
+- `parseFile()` natively parses `.pdf`, `.pptx`, `.docx` (offline via `jszip`), and `.txt` while rejecting legacy binary `.ppt` and `.doc` formats with `ParserErrorCode.UNSUPPORTED_TYPE`.
+- Realistic uploaded modules (including *Computer Architecture and Computer Organization* decks with title/cover slides, single-word topic headings, and factual predicate-verb statements) generate **30 valid questions** across all three difficulty levels (`easy`, `medium`, `hard`).
+
+## 8. Unified In-App Study Material Viewer & Review-Only Pen/Highlighter Toolkit
+- `src/components/DocumentViewer.jsx` converts all uploaded formats (`.pdf`, `.pptx`, `.docx`, `.txt`) into one standardized Unified Study Sheet layout inside the desktop shell (`src/AppShell.jsx`, opened via the `Study` button in `src/components/LibraryView.jsx`).
+- The Pen, Highlighter, Eraser, Color Swatches, Undo, Clear Annotations, and Zoom controls render exclusively inside `DocumentViewer.jsx` (`activeView === 'reader'`) using normalized `0..1` HTML5 `<canvas className="study-annotation-canvas">` overlays persisted offline in `localStorage` under `studyhelper:annotations:${docId}` and cleaned up on document deletion.
+
+## 9. Packaged Desktop Application Freshness (`StudyHelper.exe`)
+- `dist-electron/win-unpacked/StudyHelper.exe` and `dist-electron/win-unpacked/resources/app.asar` MUST exist and be freshly built (`app.asar` mtime >= `dist/index.html` mtime), proving the packaged desktop executable contains the latest compiled build.

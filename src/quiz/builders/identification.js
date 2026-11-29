@@ -186,41 +186,58 @@ export function buildIdentification(input, options = {}) {
   let candidates = group.items;
   if (singleWordOnly) {
     candidates = candidates.filter((d) => Boolean(extractSingleWordAnswer(d)));
+    if (candidates.length === 0) {
+      candidates = definitions.filter((d) => Boolean(extractSingleWordAnswer(d)));
+    }
   }
 
-  // Difficulty scaling preference
-  if (difficulty === 'easy') {
-    // Prefer acronyms and short familiar terms
+  // Difficulty scaling preference without starving topics that have few long/short terms
+  const preferSubset =
+    options.targetIndex === undefined || options.targetIndex % 3 !== 2;
+  if (difficulty === 'easy' && preferSubset) {
     const easyCandidates = candidates.filter((d) => {
       const sw = extractSingleWordAnswer(d);
       return sw && (sw === sw.toUpperCase() || sw.length <= 7);
     });
-    if (easyCandidates.length > 0) {
+    if (easyCandidates.length >= 2 || (options.targetIndex === undefined && easyCandidates.length > 0)) {
       candidates = easyCandidates;
     }
-  } else if (difficulty === 'hard') {
-    // Prefer longer/nuanced technical mechanism terms
+  } else if (difficulty === 'hard' && preferSubset) {
     const hardCandidates = candidates.filter((d) => {
       const sw = extractSingleWordAnswer(d);
       return sw && sw.length >= 8;
     });
-    if (hardCandidates.length > 0) {
+    if (hardCandidates.length >= 3 || (options.targetIndex === undefined && hardCandidates.length > 0)) {
       candidates = hardCandidates;
     }
   }
 
-  const usable = candidates.filter((definition) => {
-    if (wordCount(definition.term) > 8) {
-      return false;
-    }
-    const checkWord = singleWordOnly ? (extractSingleWordAnswer(definition) ?? definition.term) : definition.term;
-    const variants = options.promptVariant ? [options.promptVariant] : PROMPT_VARIANTS;
-    return variants.some(
-      (variant) => !containsAnswer(promptFor(definition, variant, group.topic), checkWord),
-    );
-  });
+  const filterUsable = (list) =>
+    list.filter((definition) => {
+      if (wordCount(definition.term) > 8) {
+        return false;
+      }
+      const checkWord = singleWordOnly
+        ? (extractSingleWordAnswer(definition) ?? definition.term)
+        : definition.term;
+      const variants = options.promptVariant ? [options.promptVariant] : PROMPT_VARIANTS;
+      return variants.some(
+        (variant) => !containsAnswer(promptFor(definition, variant, group.topic), checkWord),
+      );
+    });
 
-  const target = random.pick(usable);
+  let usable = filterUsable(candidates);
+  if (usable.length === 0) {
+    const fallbackPool = singleWordOnly
+      ? definitions.filter((d) => Boolean(extractSingleWordAnswer(d)))
+      : definitions;
+    usable = filterUsable(fallbackPool);
+  }
+
+  const target =
+    Number.isInteger(options.targetIndex) && usable.length > 0
+      ? usable[options.targetIndex % usable.length]
+      : random.pick(usable);
   if (!target) {
     return null;
   }

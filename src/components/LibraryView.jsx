@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  BookOpen,
   Calculator,
   CheckSquare,
   FileText,
@@ -11,8 +12,8 @@ import {
 import { formatDate, formatFileSize } from '../lib/format.js';
 
 /**
- * Library & Upload View: handles PDF/PPTX/TXT uploads, cascade delete,
- * and single or multi-lesson quiz selection.
+ * Library & Upload View: handles PDF/PPTX/DOCX/TXT uploads, cascade delete,
+ * in-app study review, and single or multi-lesson quiz selection.
  *
  * @param {{
  *   documents: Array<object>,
@@ -20,6 +21,7 @@ import { formatDate, formatFileSize } from '../lib/format.js';
  *   onToggleSelect: (id: string) => void,
  *   onUploadFiles: (files: FileList | File[]) => Promise<void>,
  *   onDeleteDocument: (id: string) => Promise<void>,
+ *   onStudyDocument: (id: string) => void,
  *   onStartSingleQuiz: (id: string) => void,
  *   onOpenSelectedQuizConfig: () => void,
  *   uploading: boolean,
@@ -32,6 +34,7 @@ export function LibraryView({
   onToggleSelect,
   onUploadFiles,
   onDeleteDocument,
+  onStudyDocument,
   onStartSingleQuiz,
   onOpenSelectedQuizConfig,
   uploading,
@@ -100,13 +103,13 @@ export function LibraryView({
             Upload Study Materials
           </h2>
           <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            Drag and drop PDF, PowerPoint (.pptx), or Text (.txt) files here — stored 100% offline.
+            Drag and drop PDF, PowerPoint (.pptx), Word (.docx), or Text (.txt) files here — stored 100% offline.
           </p>
         </div>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.pptx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain"
+          accept=".pdf,.pptx,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
           multiple
           data-testid="file-upload-input"
           style={{ display: 'none' }}
@@ -157,7 +160,7 @@ export function LibraryView({
 
         {documents.length === 0 ? (
           <div className="neu-card-sm neu-inset" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-            No lessons saved yet. Upload a PDF, PPTX, or TXT file above to generate your first quiz.
+            No lessons saved yet. Upload a PDF, PPTX, DOCX, or TXT file above to study or generate your first quiz.
           </div>
         ) : (
           <div
@@ -225,11 +228,21 @@ export function LibraryView({
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.6rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border-subtle)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', paddingTop: '0.5rem', borderTop: '1px solid var(--border-subtle)' }}>
+                    <button
+                      type="button"
+                      className="neu-btn"
+                      style={{ flex: 1, padding: '0.55rem 0.75rem', fontSize: '0.85rem' }}
+                      onClick={() => onStudyDocument(doc.id)}
+                      aria-label={`Study ${doc.title}`}
+                    >
+                      <BookOpen size={15} />
+                      Study
+                    </button>
                     <button
                       type="button"
                       className="neu-btn neu-btn-primary"
-                      style={{ flex: 1, padding: '0.55rem 0.9rem', fontSize: '0.86rem' }}
+                      style={{ flex: 1, padding: '0.55rem 0.75rem', fontSize: '0.85rem' }}
                       onClick={() => onStartSingleQuiz(doc.id)}
                     >
                       <Play size={15} />
@@ -238,7 +251,7 @@ export function LibraryView({
                     <button
                       type="button"
                       className="neu-btn neu-btn-danger"
-                      style={{ padding: '0.55rem 0.75rem' }}
+                      style={{ padding: '0.55rem 0.7rem' }}
                       onClick={() => onDeleteDocument(doc.id)}
                       aria-label={`Delete ${doc.title}`}
                     >

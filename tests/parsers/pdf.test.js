@@ -82,8 +82,8 @@ describe('PDF parser', () => {
       code: ParserErrorCode.UNSUPPORTED_TYPE,
     });
 
-    const unsupported = new File(['text'], 'notes.docx', {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    const unsupported = new File(['text'], 'notes.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     await expect(parseFile(unsupported)).rejects.toMatchObject({
       code: ParserErrorCode.UNSUPPORTED_TYPE,

@@ -4,6 +4,7 @@ import {
   extractFacts,
   extractMathFormulas,
   filterLessonText,
+  synthesizeConceptDefinitions,
 } from '../extraction/index.js';
 import { generatePools, QUIZ_TYPES } from './candidates.js';
 import { documentText } from './document.js';
@@ -164,8 +165,9 @@ export function generateQuiz(document, options = {}) {
     });
   }
 
-  const facts = extractFacts(sourceText);
+  const rawFacts = extractFacts(sourceText);
   const enumerations = extractEnumerations(sourceText);
+  const facts = synthesizeConceptDefinitions(rawFacts, enumerations);
   const hasMath = detectQuantitativeLesson(sourceText);
   const formulas = hasMath ? extractMathFormulas(sourceText) : [];
 
@@ -198,6 +200,7 @@ export function generateQuiz(document, options = {}) {
     count,
     difficulty,
     singleWordOnly: isCoreMixed || settings.singleWordOnly === true,
+    strictCoreMixed: isCoreMixed,
   });
 
   const targets = targetCounts(mode, count, pools, { strictCoreMixed: isCoreMixed });

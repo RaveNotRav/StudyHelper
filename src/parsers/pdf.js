@@ -29,7 +29,7 @@ function usePdfWorker() {
 /**
  * @returns {Promise<object>}
  */
-async function loadPdfjs() {
+export async function loadPdfjs() {
   if (!pdfjsPromise) {
     pdfjsPromise = (async () => {
       if (!usePdfWorker()) {

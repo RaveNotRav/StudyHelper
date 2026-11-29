@@ -199,7 +199,7 @@ function revealsFact(question, fact) {
  * @param {number} maxUses
  * @returns {boolean}
  */
-function canSelect(question, state, maxUses) {
+function canSelect(question, state, maxUses, relaxCrossFormatReveal = false) {
   const facts = questionFacts(question);
   if (facts.length === 0) {
     return true;
@@ -209,6 +209,20 @@ function canSelect(question, state, maxUses) {
     if ((state.factUses.get(fact.key) ?? 0) >= maxUses) {
       return false;
     }
+  }
+
+  if (relaxCrossFormatReveal) {
+    // Allow reusing a fact across different question formats while blocking same-type repeats
+    for (const selectedQuestion of state.selectedQuestions) {
+      if (selectedQuestion.type !== question.type) {
+        continue;
+      }
+      const selectedFacts = questionFacts(selectedQuestion);
+      if (facts.some((fact) => selectedFacts.some((sf) => sf.key === fact.key))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   for (const usedFact of state.factObjects.values()) {
@@ -266,7 +280,7 @@ function markSelected(question, state) {
  * @param {number} maxUses
  * @returns {object[]}
  */
-function pickBalanced(pool, target, state, random, maxUses) {
+function pickBalanced(pool, target, state, random, maxUses, relaxCrossFormatReveal = false) {
   if (target <= 0) {
     return [];
   }
@@ -275,7 +289,9 @@ function pickBalanced(pool, target, state, random, maxUses) {
   const picked = [];
 
   while (picked.length < target && available.length > 0) {
-    const eligible = available.filter((question) => canSelect(question, state, maxUses));
+    const eligible = available.filter((question) =>
+      canSelect(question, state, maxUses, relaxCrossFormatReveal),
+    );
     if (eligible.length === 0) {
       break;
     }
@@ -334,7 +350,7 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
    * @param {number} maxUses
    * @param {(type: string) => number} targetFor
    */
-  function runPass(order, maxUses, targetFor) {
+  function runPass(order, maxUses, targetFor, relaxCrossFormatReveal = false) {
     for (const type of order) {
       const remaining = count - questions.length;
       if (remaining <= 0) {
@@ -350,12 +366,17 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
         state,
         random,
         maxUses,
+        relaxCrossFormatReveal,
       );
       questions.push(...picked);
     }
   }
 
   runPass(selectionOrder, 1, (type) => targets[type] ?? 0);
+
+  if (!isCoreMixed && questions.length < count) {
+    runPass(fillOrder, 1, () => count);
+  }
 
   for (let maxUses = 2; maxUses <= 4; maxUses += 1) {
     if (questions.length >= count) {
@@ -378,6 +399,28 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
       break;
     }
     runPass(fillOrder, maxUses, () => count);
+  }
+
+  // Controlled cross-format fill pass for 30-question mixed quizzes when strict cross-question
+  // revealsFact leaves valid distinct-format candidates unused
+  if (isCoreMixed && questions.length < count) {
+    for (let maxUses = 4; maxUses <= 8; maxUses += 2) {
+      if (questions.length >= count) {
+        break;
+      }
+      runPass(
+        selectionOrder,
+        maxUses,
+        (type) => {
+          const current = questions.filter((q) => q.type === type).length;
+          return Math.max(0, (targets[type] ?? 0) - current);
+        },
+        true,
+      );
+      if (questions.length < count) {
+        runPass(fillOrder, maxUses, () => count, true);
+      }
+    }
   }
 
   return createRandom(`${seed}:order`).shuffle(questions);

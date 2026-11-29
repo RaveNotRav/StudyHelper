@@ -1,21 +1,25 @@
 import {
   assertBlob,
+  DOC_MIME,
+  DOCX_MIME,
   extensionOf,
   fileType,
   PDF_MIME,
   PPTX_MIME,
 } from './common.js';
 import { ParserError, ParserErrorCode } from './errors.js';
+import { parseDocx } from './docx.js';
 import { parsePdf } from './pdf.js';
 import { parsePptx } from './pptx.js';
 
 export { ParserError, ParserErrorCode } from './errors.js';
-export { parsePdf } from './pdf.js';
+export { parseDocx } from './docx.js';
+export { loadPdfjs, parsePdf } from './pdf.js';
 export { parsePptx } from './pptx.js';
 
 export const TEXT_MIME = 'text/plain';
-export const SUPPORTED_EXTENSIONS = Object.freeze(['pdf', 'pptx', 'txt']);
-export const SUPPORTED_MIME_TYPES = Object.freeze([PDF_MIME, PPTX_MIME, TEXT_MIME]);
+export const SUPPORTED_EXTENSIONS = Object.freeze(['pdf', 'pptx', 'docx', 'txt']);
+export const SUPPORTED_MIME_TYPES = Object.freeze([PDF_MIME, PPTX_MIME, DOCX_MIME, TEXT_MIME]);
 
 /**
  * Parse a plain-text File/Blob into the standard parsed document shape.
@@ -60,11 +64,20 @@ export async function parseFile(file) {
       'Legacy .ppt files are not supported. Save the presentation as .pptx and try again.',
     );
   }
+  if (extension === 'doc' || type === DOC_MIME) {
+    throw new ParserError(
+      ParserErrorCode.UNSUPPORTED_TYPE,
+      'Legacy .doc files are not supported. Save the document as .docx and try again.',
+    );
+  }
   if (extension === 'pdf') {
     return parsePdf(file);
   }
   if (extension === 'pptx') {
     return parsePptx(file);
+  }
+  if (extension === 'docx') {
+    return parseDocx(file);
   }
   if (extension === 'txt') {
     return parseText(file);
@@ -75,12 +88,15 @@ export async function parseFile(file) {
   if (type === PPTX_MIME) {
     return parsePptx(file);
   }
+  if (type === DOCX_MIME) {
+    return parseDocx(file);
+  }
   if (type === TEXT_MIME) {
     return parseText(file);
   }
 
   throw new ParserError(
     ParserErrorCode.UNSUPPORTED_TYPE,
-    'Unsupported file type. Upload a PDF (.pdf), PowerPoint (.pptx), or Text (.txt) file.',
+    'Unsupported file type. Upload a PDF (.pdf), PowerPoint (.pptx), Word (.docx), or Text (.txt) file.',
   );
 }

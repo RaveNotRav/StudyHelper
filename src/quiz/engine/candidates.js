@@ -13,6 +13,7 @@ import {
   questionText,
   validateQuestions,
 } from '../validation/index.js';
+import { findQualityIssues } from '../validation/quality.js';
 
 export const QUIZ_TYPES = [
   'multiple_choice',
@@ -24,7 +25,7 @@ export const QUIZ_TYPES = [
   'problem_solving',
 ];
 
-const MC_VARIANTS = ['term', 'definition', 'purpose'];
+const MC_VARIANTS = ['term', 'definition', 'purpose', 'not'];
 const ID_VARIANTS = ['description', 'what-do-you-call', 'cloze'];
 
 /**
@@ -74,6 +75,7 @@ function buildCandidate(type, facts, enumerations, formulas, options) {
         seed,
         topic,
         difficulty,
+        targetIndex: attempt,
         variant: MC_VARIANTS[attempt % MC_VARIANTS.length],
       });
     case 'true_false': {
@@ -93,6 +95,7 @@ function buildCandidate(type, facts, enumerations, formulas, options) {
         topic,
         difficulty,
         singleWordOnly,
+        targetIndex: attempt,
         promptVariant: ID_VARIANTS[attempt % ID_VARIANTS.length],
       });
     case 'matchmaking':
@@ -118,7 +121,8 @@ function buildCandidate(type, facts, enumerations, formulas, options) {
  *   types: string[],
  *   count: number,
  *   difficulty?: 'easy' | 'medium' | 'hard',
- *   singleWordOnly?: boolean
+ *   singleWordOnly?: boolean,
+ *   strictCoreMixed?: boolean
  * }} options
  * @returns {Record<string, object[]>}
  */
@@ -133,8 +137,10 @@ export function generatePools(options) {
     count,
     difficulty = 'medium',
     singleWordOnly = true,
+    strictCoreMixed = false,
   } = options;
   const pools = {};
+  const attemptBase = strictCoreMixed ? Math.max(30, count) : count;
 
   for (const type of types) {
     let sourceItems = facts;
@@ -152,7 +158,7 @@ export function generatePools(options) {
     const topics = uniqueTopics(sourceItems);
     const attempts = Math.min(
       420,
-      Math.max(36, count * 4 + topics.length * 10),
+      Math.max(36, attemptBase * 4 + topics.length * 10),
     );
     const candidates = [];
     const seen = new Set();
@@ -180,7 +186,10 @@ export function generatePools(options) {
       candidates.push(candidate);
     }
 
-    pools[type] = validateQuestions(candidates, { sourceText }).questions;
+    const validated = validateQuestions(candidates, { sourceText }).questions;
+    pools[type] = strictCoreMixed
+      ? validated.filter((q) => findQualityIssues(q).clean)
+      : validated;
   }
 
   return pools;

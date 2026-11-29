@@ -281,7 +281,15 @@ export function cleanTopic(value) {
     .trim();
 
   const lower = topic.toLowerCase();
-  if (!topic || NON_TOPICS.has(lower) || /^slide\s*\d+/iu.test(lower)) {
+  if (
+    !topic ||
+    NON_TOPICS.has(lower) ||
+    /^slide\s*\d+/iu.test(lower) ||
+    /^(?:it|this|that|these|those|they|we|you)\s+(?:is|are|was|were|can|will|has|have)\b/iu.test(
+      topic,
+    ) ||
+    /\b(?:with|of|the|is|a)\s*$/iu.test(topic)
+  ) {
     return '';
   }
 

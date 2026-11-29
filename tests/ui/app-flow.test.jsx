@@ -215,4 +215,85 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
     expect(await screen.findByText(new RegExp(`Question 1 of ${available}`, 'i'))).toBeInTheDocument();
   }, 15000);
+
+  it('opens any uploaded lesson in the Unified Study Viewer with review-only Pen & Highlighter annotations persisted offline', async () => {
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+       <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+         <w:body>
+           <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Processor Architecture</w:t></w:r></w:p>
+           <w:p><w:r><w:t>Control Unit directs processor operations using timing signals.</w:t></w:r></w:p>
+           <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Memory Hierarchy</w:t></w:r></w:p>
+           <w:p><w:r><w:t>Cache Memory stores frequently accessed instructions near the processor.</w:t></w:r></w:p>
+         </w:body>
+       </w:document>`,
+    );
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    const docxFile = new File([bytes], 'Desktop_Study_Notes.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+
+    window.localStorage.clear();
+    render(<AppShell />);
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+    // Upload .docx file
+    fireEvent.change(screen.getByTestId('file-upload-input'), {
+      target: { files: [docxFile] },
+    });
+    expect(await screen.findByText('Desktop_Study_Notes')).toBeInTheDocument();
+
+    // Open in Unified Study Viewer via Study button
+    fireEvent.click(screen.getByRole('button', { name: /Study Desktop_Study_Notes/i }));
+    expect(await screen.findByRole('toolbar', { name: /Study Material Review Toolbar/i })).toBeInTheDocument();
+    expect(screen.getByText('Study Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Study Page 2 of 2')).toBeInTheDocument();
+    expect(screen.getByText('Processor Architecture')).toBeInTheDocument();
+
+    // Default Read/Scroll mode disables pointer events on overlay canvas
+    const canvas1 = screen.getByTestId('study-annotation-canvas-1');
+    expect(canvas1.style.pointerEvents).toBe('none');
+
+    // Switch to Highlighter & choose Sky Blue, then draw a stroke
+    fireEvent.click(screen.getByRole('button', { name: 'Highlighter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Color Sky Blue' }));
+    expect(canvas1.style.pointerEvents).toBe('auto');
+
+    fireEvent.pointerDown(canvas1, { clientX: 20, clientY: 30 });
+    fireEvent.pointerMove(canvas1, { clientX: 80, clientY: 35 });
+    fireEvent.pointerUp(canvas1);
+
+    expect(await screen.findByText('1 annotation')).toBeInTheDocument();
+
+    // Verify offline localStorage persistence
+    const storedDocs = await listDocuments();
+    const storageKey = `studyhelper:annotations:${storedDocs[0].id}`;
+    const saved = JSON.parse(window.localStorage.getItem(storageKey) || '{}');
+    expect(saved[1]).toHaveLength(1);
+    expect(saved[1][0].tool).toBe('highlighter');
+    expect(saved[1][0].color).toBe('#38bdf8');
+    expect(saved[1][0].opacity).toBe(0.35);
+
+    // Zoom control works
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByText('125%')).toBeInTheDocument();
+
+    // Undo removes the stroke
+    fireEvent.click(screen.getByRole('button', { name: /Undo annotation/i }));
+    expect(await screen.findAllByText('Ready for review')).toHaveLength(2);
+
+    // Draw again with Pen, then verify cascade delete removes localStorage key
+    fireEvent.click(screen.getByRole('button', { name: 'Pen' }));
+    fireEvent.pointerDown(canvas1, { clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(canvas1);
+    expect(await screen.findByText('1 annotation')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Back to Library/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Delete Desktop_Study_Notes/i }));
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+  }, 15000);
 });

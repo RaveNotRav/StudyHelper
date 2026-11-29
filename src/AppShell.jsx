@@ -10,6 +10,7 @@ import { detectQuantitativeLesson } from './quiz/extraction/index.js';
 import { scoreQuiz } from './quiz/scoring/index.js';
 import { Header } from './components/Header.jsx';
 import { LibraryView } from './components/LibraryView.jsx';
+import { ANNOTATION_STORAGE_PREFIX, DocumentViewer } from './components/DocumentViewer.jsx';
 import { QuizConfigModal } from './components/QuizConfigModal.jsx';
 import { QuizRunner } from './components/QuizRunner.jsx';
 import { ResultsView } from './components/ResultsView.jsx';
@@ -25,6 +26,7 @@ export function AppShell() {
   const [documents, setDocuments] = useState([]);
   const [history, setHistory] = useState([]);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [readerDocId, setReaderDocId] = useState(null);
   const [configDocIds, setConfigDocIds] = useState([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -91,11 +93,20 @@ export function AppShell() {
 
   const handleDeleteDocument = async (docId) => {
     await deleteDocument(docId);
+    try {
+      window.localStorage.removeItem(`${ANNOTATION_STORAGE_PREFIX}${docId}`);
+    } catch {
+      // Ignore storage errors
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       next.delete(docId);
       return next;
     });
+    if (readerDocId === docId) {
+      setReaderDocId(null);
+      setActiveView('library');
+    }
     await refreshData();
   };
 
@@ -133,6 +144,7 @@ export function AppShell() {
       count,
       difficulty,
       seed: Date.now(),
+      strictCoreMixed: mode === 'mixed',
     });
 
     if (generated.questions.length < count) {
@@ -141,6 +153,7 @@ export function AppShell() {
         count,
         difficulty,
         seed: 1,
+        strictCoreMixed: mode === 'mixed',
       });
       if (fallback.questions.length >= generated.questions.length) {
         generated = fallback;
@@ -184,6 +197,7 @@ export function AppShell() {
   };
 
   const configDocuments = documents.filter((d) => configDocIds.includes(d.id));
+  const readerDocument = documents.find((d) => d.id === readerDocId) || null;
 
   return (
     <div className="app-container">
@@ -204,10 +218,22 @@ export function AppShell() {
             onToggleSelect={handleToggleSelect}
             onUploadFiles={handleUploadFiles}
             onDeleteDocument={handleDeleteDocument}
+            onStudyDocument={(id) => {
+              setReaderDocId(id);
+              setActiveView('reader');
+            }}
             onStartSingleQuiz={(id) => openConfigForIds([id])}
             onOpenSelectedQuizConfig={() => openConfigForIds([...selectedIds])}
             uploading={uploading}
             error={uploadError}
+          />
+        )}
+
+        {activeView === 'reader' && readerDocument && (
+          <DocumentViewer
+            document={readerDocument}
+            onBackToLibrary={() => setActiveView('library')}
+            onStartQuiz={(id) => openConfigForIds([id])}
           />
         )}
 

@@ -3,6 +3,9 @@ import { ParserError, ParserErrorCode } from './errors.js';
 export const PDF_MIME = 'application/pdf';
 export const PPTX_MIME =
   'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+export const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const DOC_MIME = 'application/msword';
 
 const IMAGE_MIME = Object.freeze({
   bmp: 'image/bmp',

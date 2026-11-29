@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import JSZip from 'jszip';
 
 const root = process.cwd();
 const fixtureDir = path.join(root, 'tests/fixtures/real');
@@ -343,6 +344,139 @@ assert(answerLeakCount === 0, 'CRITERION_6_ZERO_ANSWER_LEAK', `Found ${answerLea
 assert(naiveNegationCount === 0, 'CRITERION_6_ZERO_NAIVE_NEGATION', `Found ${naiveNegationCount} naive_negation defects`);
 
 // ---------------------------------------------------------------------------
+// Criterion 7: Multi-Format (.docx) Parsing & Computer Architecture 30-Question Guarantee
+// ---------------------------------------------------------------------------
+console.log('\n[Gate 7] Verifying Multi-Format (.docx) & 30-Question Module Coverage...');
+
+const COMP_ARCH_DOCX_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Module 1: Computer Architecture and Computer Organization</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Architecture</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Computer Architecture refers to the attributes of a system visible to a programmer.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Instruction Set Architecture defines the machine language interface between software and hardware.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Microarchitecture describes the physical implementation of an instruction set inside a processor.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Computer Organization refers to the operational units and their interconnections that realize architectural specifications.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Control Unit directs the operation of the processor by generating timing and control signals.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Arithmetic Logic Unit (ALU) performs arithmetic calculations and bitwise logical operations.</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Memory</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Cache Memory is a small high-speed static memory that stores frequently accessed instructions and data.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Main Memory stores active programs and working data for direct processor access.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Virtual Memory maps logical program addresses to physical memory frames using page tables.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Registers are ultra-fast storage locations located directly inside the central processing unit.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Program Counter holds the memory address of the next instruction to be fetched.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Instruction Register holds the currently fetched machine instruction during decoding and execution.</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Pipelining</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Pipelining is a technique that overlaps the execution of multiple instructions to increase throughput.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>System Bus connects the processor, memory, and input-output devices for data transfer.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Clock Cycle is the smallest interval of time governed by the system clock signal.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Interrupt is a hardware or software signal that temporarily suspends normal execution to handle an urgent event.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Direct Memory Access (DMA) transfers blocks of data between peripherals and main memory without continuous processor intervention.</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Locality of Reference describes the tendency of a processor to access the same memory locations repeatedly over short periods.</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+
+const zip = new JSZip();
+zip.file('word/document.xml', COMP_ARCH_DOCX_XML);
+const docxBytes = await zip.generateAsync({ type: 'uint8array' });
+const docxFile = new File([docxBytes], 'Computer_Architecture.docx', {
+  type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+});
+const parsedDocx = await parseFile(docxFile);
+
+assert(
+  parsedDocx.pageCount >= 3 && parsedDocx.slides.length >= 3,
+  'CRITERION_7_DOCX_PARSE',
+  `DOCX parser should extract structured study pages (got ${parsedDocx.slides.length})`
+);
+
+for (const difficulty of DIFFICULTIES) {
+  const compArchQuiz = generateQuiz(parsedDocx, { count: 30, mode: 'mixed', difficulty, seed: 1 });
+  assert(
+    compArchQuiz.questions.length === 30,
+    'CRITERION_7_COMP_ARCH_30_QUESTIONS',
+    `Computer Architecture DOCX [${difficulty}] produced ${compArchQuiz.questions.length} questions instead of 30`
+  );
+  for (const q of compArchQuiz.questions) {
+    if (q.type === 'identification') {
+      const canonical = String(q.answer || '').trim();
+      assert(
+        canonical.split(/\s+/u).length === 1 && !canonical.includes('/'),
+        'CRITERION_7_COMP_ARCH_1_WORD_ID',
+        `Computer Architecture ID answer "${canonical}" is not strictly 1 word`
+      );
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Criterion 8: Unified Desktop Study Viewer & Review-Only Pen/Highlighter Toolkit
+// ---------------------------------------------------------------------------
+console.log('\n[Gate 8] Verifying Unified Desktop Study Viewer & Annotation Toolkit...');
+
+const viewerPath = path.join(root, 'src/components/DocumentViewer.jsx');
+const appShellPath = path.join(root, 'src/AppShell.jsx');
+const libraryPath = path.join(root, 'src/components/LibraryView.jsx');
+
+const [viewerSrc, appShellSrc, librarySrc] = await Promise.all([
+  fs.readFile(viewerPath, 'utf8'),
+  fs.readFile(appShellPath, 'utf8'),
+  fs.readFile(libraryPath, 'utf8'),
+]);
+
+assert(
+  viewerSrc.includes('study-annotation-canvas') &&
+    viewerSrc.includes('Highlighter') &&
+    viewerSrc.includes('PenTool') &&
+    viewerSrc.includes('Eraser') &&
+    viewerSrc.includes('studyhelper:annotations:'),
+  'CRITERION_8_DOCUMENT_VIEWER_TOOLKIT',
+  'DocumentViewer.jsx must provide Pen, Highlighter, Eraser, normalized canvas overlay, and localStorage persistence'
+);
+assert(
+  appShellSrc.includes("activeView === 'reader'") &&
+    appShellSrc.includes('DocumentViewer') &&
+    appShellSrc.includes('ANNOTATION_STORAGE_PREFIX'),
+  'CRITERION_8_APPSHELL_READER_WIRED',
+  'AppShell.jsx must wire DocumentViewer into reader view and clean up annotations on delete'
+);
+assert(
+  librarySrc.includes('onStudyDocument') && librarySrc.includes('.docx'),
+  'CRITERION_8_LIBRARY_STUDY_AND_DOCX',
+  'LibraryView.jsx must expose Study button and .docx upload support'
+);
+
+// ---------------------------------------------------------------------------
+// Criterion 9: Packaged Desktop Application Freshness (StudyHelper.exe & app.asar)
+// ---------------------------------------------------------------------------
+console.log('\n[Gate 9] Verifying Packaged Desktop Executable Freshness...');
+
+const distIndexPath = path.join(root, 'dist/index.html');
+const exePath = path.join(root, 'dist-electron/win-unpacked/StudyHelper.exe');
+const asarPath = path.join(root, 'dist-electron/win-unpacked/resources/app.asar');
+
+let distStat = null;
+let exeStat = null;
+let asarStat = null;
+try {
+  [distStat, exeStat, asarStat] = await Promise.all([
+    fs.stat(distIndexPath),
+    fs.stat(exePath),
+    fs.stat(asarPath),
+  ]);
+} catch {
+  // Handled by asserts below
+}
+
+assert(Boolean(exeStat && exeStat.size > 0), 'CRITERION_9_DESKTOP_EXE_EXISTS', `Missing packaged desktop executable: ${exePath}`);
+assert(Boolean(asarStat && asarStat.size > 0), 'CRITERION_9_APP_ASAR_EXISTS', `Missing packaged desktop app.asar: ${asarPath}`);
+assert(
+  Boolean(distStat && asarStat && asarStat.mtimeMs >= distStat.mtimeMs - 2000),
+  'CRITERION_9_APP_ASAR_FRESH',
+  `Packaged app.asar must be fresher than dist/index.html (asar=${asarStat?.mtime?.toISOString()}, dist=${distStat?.mtime?.toISOString()})`
+);
+
+// ---------------------------------------------------------------------------
 // FINAL REPORT
 // ---------------------------------------------------------------------------
 console.log('\n' + '='.repeat(70));
@@ -368,6 +502,6 @@ if (deficits.length > 0) {
   }
   process.exit(1);
 } else {
-  console.log('\n✅ PASS: ALL 6 HARD EXIT CRITERIA MET WITH 100% COMPLIANCE');
+  console.log('\n✅ PASS: ALL 9 HARD EXIT CRITERIA MET WITH 100% COMPLIANCE');
   process.exit(0);
 }

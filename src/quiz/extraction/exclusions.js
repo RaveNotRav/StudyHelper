@@ -271,7 +271,15 @@ function looksLikeLessonHeading(value, allowSingleWord = false) {
     return false;
   }
   if (words.length === 1) {
-    return allowSingleWord && words[0].length >= 3 && /^[A-Z]/u.test(candidate);
+    return (
+      allowSingleWord &&
+      words[0].length >= 4 &&
+      !/\d/u.test(candidate) &&
+      !/^(?:outcomes?|objectives?|targets?|overview|summary|rubric|clo|tlo|ilo|slo)$/iu.test(
+        words[0],
+      ) &&
+      /^[A-Z]/u.test(candidate)
+    );
   }
   const titleWords = words.filter((word) => /^[A-Z]/u.test(word)).length;
   const allCaps = words.length >= 2 && words.every((word) => word === word.toUpperCase());
@@ -362,12 +370,18 @@ function scanLessonText(value, collectAudit) {
         isShortHeadingFragment(line) &&
         isShortHeadingFragment(nextLine) &&
         /^learning\s+content$/iu.test(`${stripBullet(line)} ${stripBullet(nextLine)}`);
+      const titleCoverExit =
+        skipping === 'title/cover' &&
+        !isExcludedLine(line) &&
+        (/^slide\s*\d+\s*:/iu.test(line) ||
+          /^page\s*\d+\s*:/iu.test(line) ||
+          (/[.!?]$/u.test(line) && (line.match(/[a-z][a-z'-]*/giu) ?? []).length >= 6));
       if (splitLessonHeading) {
         skipping = '';
         activeSection = null;
         output.push(rawLine, lines[index + 1]);
         index += 1;
-      } else if (looksLikeLessonHeading(line, skipping === 'closing/agenda')) {
+      } else if (titleCoverExit || looksLikeLessonHeading(line, true)) {
         skipping = '';
         activeSection = null;
         output.push(rawLine);
