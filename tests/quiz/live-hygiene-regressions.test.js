@@ -1,0 +1,256 @@
+// @vitest-environment node
+
+import { describe, expect, it } from 'vitest';
+import {
+  extractDefinitions,
+  extractFacts,
+  filterLessonText,
+  fixPdfKerning,
+  hasUnbalancedDelimiters,
+  parseDefinition,
+  splitSentences,
+  stripQuoteAttribution,
+} from '../../src/quiz/extraction/index.js';
+import {
+  buildFillBlank,
+  buildMultipleChoice,
+  buildTrueFalse,
+  classifyOptionSemantics,
+  termWithArticle,
+  withinWordLengthBand,
+} from '../../src/quiz/builders/index.js';
+import { generateQuiz } from '../../src/quiz/engine/index.js';
+import { findQualityIssues } from '../../src/quiz/validation/quality.js';
+import { reconstructPdfPage } from '../../src/parsers/pdf-layout.js';
+
+describe('live-testing extraction & hygiene regressions', () => {
+  it('filters Gospel Reading, Luke 9:1-6, Enabling Assessment, Self-Assessment, Algorithm Examples, and pseudocode steps', () => {
+    const noisySlideDeck = [
+      'Opening Prayer',
+      'Gospel Reading: Luke 9:1-6 tells the disciples to proclaim the kingdom.',
+      'Enabling Assessment: Complete the tracing worksheet by Friday.',
+      'Self-Assessment: Rate your understanding of asymptotic complexity.',
+      'Algorithm Example 1: W rite an algorithm to add two numbers entered by user.',
+      'Algorithm Example 2: Find the largest among three numbers.',
+      'Step 1: Start the procedure.',
+      'Step 2: Declare variables num1, num2, and sum.',
+      'Step 3: Read values num1 and num2 and Assign the result to sum.',
+      'ALGORITHM DEFINITION Algorithm is a finite sequence of well-defined instructions to solve a specific problem.',
+      'Pseudocode is an informal high-level description of the operating principle of an algorithm.',
+      'Flowchart is a diagrammatic representation that illustrates a solution model to a given problem.',
+      'Time complexity is the computational amount of time taken by an algorithm to run as a function of input length.',
+      'Space complexity is the total amount of memory space required by an algorithm during execution.',
+    ].join('\n');
+
+    const filtered = filterLessonText(noisySlideDeck);
+    expect(filtered).not.toMatch(/Luke\s+9:1-6|Gospel Reading|Enabling Assessment|Self-Assessment|Declare variables|Read values|Assign the result/iu);
+
+    const defs = extractDefinitions(noisySlideDeck);
+    const terms = defs.map((d) => d.term);
+
+    // Deduplicated uppercase slide banner prefix
+    expect(terms).toContain('Algorithm');
+    expect(terms).not.toContain('ALGORITHM DEFINITION Algorithm');
+
+    // No boilerplate or exercise terms extracted
+    for (const bad of [
+      'Gospel Reading',
+      'Enabling Assessment',
+      'Self-Assessment',
+      'Algorithm Example 1',
+      'Algorithm Example 2',
+      'Step 1',
+      'Step 2',
+      'Step 3',
+    ]) {
+      expect(terms.some((t) => t.toLowerCase() === bad.toLowerCase())).toBe(false);
+    }
+
+    // End-to-end quiz must never contain Bible citations, pseudocode steps, or exercise boilerplate
+    const quiz = generateQuiz(noisySlideDeck, { mode: 'mixed', count: 10, seed: 1 });
+    const allText = quiz.questions
+      .map((q) => [q.prompt, q.answer, ...(q.choices || [])].join(' '))
+      .join('\n');
+    expect(allText).not.toMatch(/Luke\s+9:1-6|Gospel|Enabling Assessment|Self-Assessment|Step\s+\d+:|Declare variables|W rite/iu);
+  });
+
+  it('repairs PDF kerning splits while preserving standalone letters and programming terms', () => {
+    expect(fixPdfKerning('W rite an algorithm to sort numbers.')).toBe('Write an algorithm to sort numbers.');
+    expect(fixPdfKerning('T his algorithm runs in linear time.')).toBe('This algorithm runs in linear time.');
+    expect(fixPdfKerning('C programming uses pointers and X is a variable.')).toBe(
+      'C programming uses pointers and X is a variable.',
+    );
+
+    const reconstructed = reconstructPdfPage([
+      { str: 'W', transform: [1, 0, 0, 12, 10, 100], width: 8, height: 12 },
+      { str: 'rite', transform: [1, 0, 0, 12, 20, 100], width: 20, height: 12, hasEOL: true },
+    ]);
+    expect(reconstructed).toBe('Write');
+  });
+
+  it('preserves single-letter initials when splitting sentences and sanitizes trailing quote attributions', () => {
+    const sentences = splitSentences(
+      'Donald E. Knuth defined computer science clearly. Algorithms are essential in computing.',
+    );
+    expect(sentences).toEqual([
+      'Donald E. Knuth defined computer science clearly.',
+      'Algorithms are essential in computing.',
+    ]);
+
+    expect(stripQuoteAttribution('the study of algorithms\u201c Donald E')).toBe(
+      'the study of algorithms',
+    );
+    expect(hasUnbalancedDelimiters('using English statements) Step 1: Start')).toBe(true);
+    expect(hasUnbalancedDelimiters('the study of algorithms\u201c Donald E')).toBe(true);
+    expect(hasUnbalancedDelimiters('a well-defined computational procedure (finite)')).toBe(false);
+
+    // Unbalanced parenthesis statement must be rejected by parseDefinition
+    expect(
+      parseDefinition('Pseudocode is written using English statements) Step 1: Start.'),
+    ).toBeNull();
+
+    // Trailing quote attribution gets cleaned into a valid definition
+    const parsed = parseDefinition(
+      'Computer science is "the study of algorithms" Donald E. Knuth.',
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed.term).toBe('Computer science');
+    expect(parsed.definition).toBe('the study of algorithms');
+  });
+
+  it('enforces semantic and word-length coherence for MCQ distractors', () => {
+    expect(classifyOptionSemantics('Derived from the name of Muhammad ibn Musa al-Khwarizmi')).toBe(
+      'origin_etymology',
+    );
+    expect(classifyOptionSemantics('Predicting the resources that the algorithm requires')).toBe(
+      'action_gerund_phrase',
+    );
+    expect(classifyOptionSemantics('a finite sequence of well-defined instructions to solve a problem')).toBe(
+      'definition_noun_phrase',
+    );
+    expect(withinWordLengthBand('a short phrase here', 'a finite sequence of well-defined instructions')).toBe(
+      true,
+    );
+
+    const mixedPool = [
+      {
+        term: 'Algorithm',
+        definition: 'a finite sequence of well-defined instructions for solving a problem',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Pseudocode',
+        definition: 'an informal human-readable description of a computational algorithm',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Flowchart',
+        definition: 'a visual diagram showing sequential workflow steps and decisions',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Heuristic',
+        definition: 'a practical problem-solving method sufficient for an immediate goal',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Al-Khwarizmi Origin',
+        definition: 'Derived from the name of Muhammad ibn Musa al-Khwarizmi',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Resource Prediction',
+        definition: 'Predicting the resources that the algorithm requires',
+        topic: 'Algorithms',
+      },
+      {
+        term: 'Add Step',
+        definition: 'Add num1 and num2 to obtain the total sum',
+        topic: 'Algorithms',
+      },
+    ];
+
+    for (let seed = 0; seed < 15; seed += 1) {
+      const q = buildMultipleChoice(mixedPool, { seed, variant: 'definition' });
+      if (!q) continue;
+      const answerSem = classifyOptionSemantics(q.answer);
+      if (answerSem === 'definition_noun_phrase') {
+        expect(q.choices.join(' ')).not.toContain('Derived from the name');
+        expect(q.choices.join(' ')).not.toContain('Add num1 and num2');
+        expect(q.choices.join(' ')).not.toContain('Predicting the resources');
+      }
+    }
+  });
+
+  it('enforces declarative sentences and blocks detached hyphens or colon imperatives in fill_in_blank', () => {
+    const badFacts = [
+      {
+        kind: 'definition',
+        term: 'Example',
+        definition: 'an algorithm to add two numbers',
+        statement: 'Algorithm Example 1: Write an algorithm to add two numbers entered by user.',
+        topic: 'Algorithms',
+      },
+      {
+        kind: 'definition',
+        term: 'High',
+        definition: 'a conceptual abstraction layer',
+        statement: 'A high - level analysis examines asymptotic growth rates.',
+        topic: 'Algorithms',
+      },
+    ];
+    expect(buildFillBlank(badFacts, { seed: 1 })).toBeNull();
+
+    const goodFacts = [
+      {
+        kind: 'definition',
+        term: 'Pseudocode',
+        definition: 'an informal notation for expressing algorithms',
+        statement: 'Engineers rely on Pseudocode to describe algorithmic logic before coding.',
+        topic: 'Algorithms',
+      },
+    ];
+    const q = buildFillBlank(goodFacts, { seed: 1 });
+    expect(q).not.toBeNull();
+    expect(q.prompt).toContain('_____');
+    expect(q.prompt).not.toMatch(/_____\s*-|-\s*_____/u);
+  });
+
+  it('omits ungrammatical "the" before gerunds and uncountable disciplines', () => {
+    expect(termWithArticle('computer science')).toBe('Computer Science');
+    expect(termWithArticle('analyzing an algorithm')).toBe('Analyzing an Algorithm');
+    expect(termWithArticle('software engineering')).toBe('Software Engineering');
+    expect(termWithArticle('requirements validation')).toBe('Requirements Validation');
+    // Countable multi-word terms still keep natural article
+    expect(termWithArticle('cell membrane')).toBe('the cell membrane');
+  });
+
+  it('excludes boilerplate items from True/False cross-concept entity pools and flags unbalanced delimiters in quality audit', () => {
+    const mixedWithBoilerplate = [
+      { term: 'Gospel Reading', definition: 'Luke 9:1-6 scripture passage', topic: 'Intro' },
+      { term: 'Enabling Assessment', definition: 'weekly rubric activity', topic: 'Intro' },
+      { term: 'Algorithm', definition: 'a finite sequence of well-defined instructions', topic: 'Algorithms' },
+      { term: 'Flowchart', definition: 'a visual diagram of algorithmic steps', topic: 'Algorithms' },
+    ];
+
+    for (let seed = 0; seed < 10; seed += 1) {
+      const tf = buildTrueFalse(mixedWithBoilerplate, { seed, variant: 'false' });
+      expect(tf).not.toBeNull();
+      expect(tf.prompt).not.toMatch(/Gospel Reading|Luke 9:1-6|Enabling Assessment/iu);
+    }
+
+    const qualityResult = findQualityIssues({
+      type: 'multiple_choice',
+      prompt: 'What is Pseudocode in the context of Algorithms?',
+      choices: [
+        'Written using English statements) Step 1: Start',
+        'A visual diagram of steps',
+        'A formal compiled language',
+        'A hardware circuit board',
+      ],
+      answer: 'Written using English statements) Step 1: Start',
+    });
+    expect(qualityResult.clean).toBe(false);
+    expect(qualityResult.issues.map((i) => i.code)).toContain('unbalanced_delimiters');
+  });
+});

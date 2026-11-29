@@ -22,15 +22,40 @@ function wordCount(value) {
   return (value.match(/[a-z][a-z'-]*/giu) ?? []).length;
 }
 
+const KERNING_EXCLUDED_TAIL = new Set([
+  'an', 'and', 'are', 'as', 'at', 'axis', 'be', 'bits', 'but', 'by', 'bytes',
+  'can', 'code', 'data', 'do', 'edge', 'elements', 'file', 'for', 'form', 'from',
+  'go', 'has', 'in', 'into', 'is', 'items', 'language', 'line', 'matrix', 'mode',
+  'no', 'node', 'nodes', 'not', 'notation', 'of', 'on', 'or', 'page', 'part',
+  'programming', 'so', 'step', 'that', 'the', 'this', 'tier', 'times', 'to',
+  'tree', 'type', 'unit', 'up', 'use', 'user', 'value', 'values', 'variable',
+  'variables', 'vector', 'view', 'was', 'when', 'will', 'with', 'work',
+]);
+
+/**
+ * Repair single-letter PDF kerning splits such as "W rite" -> "Write".
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function fixPdfKerning(value) {
+  return String(value ?? '').replace(
+    /\b([B-HJ-Z])\s+([a-z]{2,})\b/gu,
+    (match, letter, rest) => (KERNING_EXCLUDED_TAIL.has(rest) ? match : `${letter}${rest}`),
+  );
+}
+
 /**
  * @param {string} value
  * @returns {string}
  */
 function cleanLine(value) {
-  return value
-    .replace(/\s+/gu, ' ')
-    .replace(/\s+([,.;:!?])/gu, '$1')
-    .trim();
+  return fixPdfKerning(
+    value
+      .replace(/\s+/gu, ' ')
+      .replace(/\s+([,.;:!?])/gu, '$1')
+      .trim(),
+  );
 }
 
 /**

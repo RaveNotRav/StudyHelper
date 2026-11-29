@@ -113,16 +113,108 @@ const STRUCTURAL_LABELS = new Set([
   'thanks',
 ]);
 
+const KERNING_EXCLUDED_TAIL = new Set([
+  'an', 'and', 'are', 'as', 'at', 'axis', 'be', 'bits', 'but', 'by', 'bytes',
+  'can', 'code', 'data', 'do', 'edge', 'elements', 'file', 'for', 'form', 'from',
+  'go', 'has', 'in', 'into', 'is', 'items', 'language', 'line', 'matrix', 'mode',
+  'no', 'node', 'nodes', 'not', 'notation', 'of', 'on', 'or', 'page', 'part',
+  'programming', 'so', 'step', 'that', 'the', 'this', 'tier', 'times', 'to',
+  'tree', 'type', 'unit', 'up', 'use', 'user', 'value', 'values', 'variable',
+  'variables', 'vector', 'view', 'was', 'when', 'will', 'with', 'work',
+]);
+
+/**
+ * Repair single-letter PDF kerning splits such as "W rite" -> "Write".
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function fixPdfKerning(value) {
+  return String(value ?? '').replace(
+    /\b([B-HJ-Z])\s+([a-z]{2,})\b/gu,
+    (match, letter, rest) => (KERNING_EXCLUDED_TAIL.has(rest) ? match : `${letter}${rest}`),
+  );
+}
+
+/**
+ * Check whether text contains unbalanced parentheses, brackets, or double quotes.
+ *
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+export function hasUnbalancedDelimiters(value) {
+  const text = String(value ?? '');
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let curlyDepth = 0;
+  let straightQuotes = 0;
+
+  for (const ch of text) {
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') {
+      parenDepth -= 1;
+      if (parenDepth < 0) return true;
+    } else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') {
+      bracketDepth -= 1;
+      if (bracketDepth < 0) return true;
+    } else if (ch === '\u201c') curlyDepth += 1;
+    else if (ch === '\u201d') {
+      curlyDepth -= 1;
+      if (curlyDepth < 0) return true;
+    } else if (ch === '"') {
+      straightQuotes += 1;
+    }
+  }
+
+  return parenDepth !== 0 || bracketDepth !== 0 || curlyDepth !== 0 || straightQuotes % 2 !== 0;
+}
+
+/**
+ * Strip trailing author attribution after a quote (e.g. '..." — Donald E. Knuth' or '..." Donald E.').
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function stripQuoteAttribution(value) {
+  let text = String(value ?? '').trim();
+  if (!text) return '';
+
+  // Clean paired quote + trailing author attribution, e.g. 'is "the study of algorithms" Donald E. Knuth.'
+  text = text.replace(
+    /["\u201c]([^"\u201c\u201d]{3,})["\u201c\u201d]\s*(?:[-–—]\s*)?[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]*){0,4}\s*\.?$/u,
+    '$1',
+  );
+
+  // Clean unpaired trailing quote + author attribution, e.g. 'the study of algorithms“ Donald E'
+  text = text.replace(
+    /["\u201c\u201d]\s*(?:[-–—]\s*)?[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]*){0,4}\s*\.?$/u,
+    '',
+  );
+
+  // Strip balanced outer quotes if the whole string was quoted
+  if (
+    (text.startsWith('"') && text.endsWith('"')) ||
+    (text.startsWith('\u201c') && text.endsWith('\u201d'))
+  ) {
+    text = text.slice(1, -1).trim();
+  }
+
+  return text.trim();
+}
+
 /**
  * @param {unknown} value
  * @returns {string}
  */
 export function normalizeWhitespace(value) {
-  return String(value ?? '')
-    .normalize('NFKC')
-    .replace(/[\u200b-\u200d\ufeff]/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  return fixPdfKerning(
+    String(value ?? '')
+      .normalize('NFKC')
+      .replace(/[\u200b-\u200d\ufeff]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  );
 }
 
 /**
@@ -278,6 +370,9 @@ function protectAbbreviations(text) {
       (match) => match.replace(/\./gu, SENTINEL),
     );
   }
+
+  // Protect single-letter middle/first initials like "Donald E. Knuth" or "J. R. Smith"
+  protectedText = protectedText.replace(/\b([A-Z])\.(?=\s+[A-Z])/gu, `$1${SENTINEL}`);
 
   return protectedText.replace(/(\d)\.(\d)/gu, `$1${SENTINEL}$2`);
 }

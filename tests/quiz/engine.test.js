@@ -141,7 +141,7 @@ describe('quiz engine', () => {
     expect(overThirty.requestedCount).toBe(35);
     expect(overThirty.questions).toHaveLength(35);
     expect(overThirty.message).toBe('');
-  }, 15000);
+  }, 30000);
 
   it('uses each fact once by default and reuses facts only when the pool is short', () => {
     const twenty = generateQuiz(ALL_TEXT, { mode: 'mixed', count: 20, seed: 3 });

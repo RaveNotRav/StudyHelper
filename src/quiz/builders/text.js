@@ -53,47 +53,101 @@ const PLURAL_IRREGULARS = new Set([
 ]);
 
 const COMMON_VERBS = new Set([
+  'add',
   'allow',
+  'analyze',
   'apply',
   'assemble',
+  'assign',
   'assume',
+  'build',
+  'calculate',
   'carry',
   'catalyze',
   'check',
+  'choose',
+  'collect',
+  'compare',
+  'compute',
+  'construct',
   'contain',
   'control',
   'convert',
   'create',
+  'declare',
   'define',
+  'delete',
   'describe',
+  'design',
+  'determine',
+  'display',
+  'divide',
+  'draw',
   'enable',
   'ensure',
+  'enter',
+  'evaluate',
+  'execute',
+  'find',
+  'generate',
+  'get',
+  'give',
+  'handle',
   'help',
   'hold',
+  'identify',
+  'implement',
   'include',
+  'initialize',
+  'input',
+  'insert',
+  'list',
+  'load',
   'maintain',
   'measure',
   'move',
+  'multiply',
   'organize',
+  'output',
+  'parse',
   'perform',
+  'predict',
   'print',
   'process',
   'produce',
   'provide',
   'read',
   'release',
+  'remove',
   'repeat',
+  'replace',
   'represent',
   'return',
+  'run',
+  'save',
+  'search',
+  'select',
   'separate',
+  'set',
   'share',
+  'show',
   'solve',
   'sort',
+  'start',
+  'stop',
   'store',
+  'subtract',
   'support',
+  'swap',
+  'take',
+  'test',
+  'trace',
   'track',
   'translate',
+  'update',
   'use',
+  'validate',
+  'verify',
   'write',
 ]);
 
@@ -155,6 +209,71 @@ export function choiceShape(value) {
   return 'noun';
 }
 
+const ORIGIN_ETYMOLOGY_START =
+  /^(?:derived\s+from|named\s+after|coined\s+by|originat(?:es|ed|ing)\s+from|comes?\s+from\s+the\s+(?:name|word|latin|greek|arabic))\b/iu;
+const GERUND_ACTION_START =
+  /^(?:predicting|checking|writing|analyzing|analysing|managing|finding|computing|storing|separating|designing|building|creating|testing|verifying|validating|measuring|evaluating|determining|processing|controlling|organizing|organising|tracking|translating|transforming|executing|implementing|solving|maintaining|monitoring|eliciting|documenting|modelling|modeling|identifying|collecting|comparing|converting|representing|providing|ensuring|enabling|helping|supporting|using|applying|running|reading|assigning|declaring)\b/iu;
+
+/**
+ * Classify the semantic/syntactic category of a multiple-choice option so
+ * distractors stay coherent with the correct answer.
+ *
+ * @param {unknown} value
+ * @returns {'origin_etymology' | 'action_gerund_phrase' | 'property_list' | 'definition_noun_phrase' | 'term_label'}
+ */
+export function classifyOptionSemantics(value) {
+  const text = normalizeWhitespace(value);
+  if (!text) {
+    return 'term_label';
+  }
+  if (ORIGIN_ETYMOLOGY_START.test(text)) {
+    return 'origin_etymology';
+  }
+
+  const shape = choiceShape(text);
+  if (
+    shape === 'gerund' ||
+    shape === 'infinitive' ||
+    shape === 'base' ||
+    GERUND_ACTION_START.test(text)
+  ) {
+    return 'action_gerund_phrase';
+  }
+
+  const commaCount = (text.match(/,/gu) ?? []).length;
+  const semicolonCount = (text.match(/;/gu) ?? []).length;
+  if (
+    (commaCount >= 2 || semicolonCount >= 1) &&
+    !/^(?:a|an|the)\s+/iu.test(text)
+  ) {
+    return 'property_list';
+  }
+
+  const count = wordCount(text);
+  if (count <= 3 && !/^(?:a|an|the)\s+/iu.test(text)) {
+    return 'term_label';
+  }
+
+  return 'definition_noun_phrase';
+}
+
+/**
+ * Check whether a candidate option falls within 0.4x to 2.2x of the target word length.
+ *
+ * @param {unknown} candidateText
+ * @param {unknown} targetText
+ * @returns {boolean}
+ */
+export function withinWordLengthBand(candidateText, targetText) {
+  const targetWords = Math.max(1, wordCount(targetText));
+  const candidateWords = wordCount(candidateText);
+  if (candidateWords === 0) {
+    return false;
+  }
+  const ratio = candidateWords / targetWords;
+  return ratio >= 0.4 && ratio <= 2.2;
+}
+
 /**
  * @param {unknown} value
  * @returns {string}
@@ -210,19 +329,52 @@ export function wordCount(value) {
 
 const NO_ARTICLE_SUFFIX = /(?:sis|ism|ity|ness|ship|ology|ics)$/iu;
 const NO_ARTICLE_WORDS = new Set([
-  'control',
+  'abstraction',
+  'analysis',
+  'cohesion',
   'complexity',
+  'computing',
+  'control',
+  'coupling',
+  'data',
+  'debugging',
   'diffusion',
+  'documentation',
+  'elicitation',
+  'encapsulation',
   'engineering',
+  'ethnography',
   'fermentation',
+  'hardware',
+  'heredity',
   'homeostasis',
+  'information',
+  'inheritance',
   'learning',
+  'logic',
+  'management',
+  'mathematics',
+  'memory',
+  'organization',
   'osmosis',
+  'performance',
   'photosynthesis',
+  'polymorphism',
   'programming',
+  'prototyping',
   'recursion',
+  'refactoring',
   'respiration',
+  'science',
+  'security',
+  'software',
+  'specification',
+  'storage',
+  'testing',
+  'theory',
   'transport',
+  'validation',
+  'verification',
 ]);
 
 /**
@@ -252,11 +404,14 @@ export function termWithArticle(value, options = {}) {
 
   const words = term.split(' ');
   const lower = term.toLowerCase();
+  const firstWord = words[0].toLowerCase().replace(/[^a-z]/gu, '');
   const lastWord = words[words.length - 1].toLowerCase();
+  const isGerundStart = firstWord.length > 4 && firstWord.endsWith('ing');
   const hasArticle =
     /^(?:a|an|the)\s+/iu.test(term) ||
     /^[A-Z0-9-]{2,}$/u.test(term) ||
     isPluralTerm(term) ||
+    isGerundStart ||
     NO_ARTICLE_SUFFIX.test(lastWord) ||
     NO_ARTICLE_WORDS.has(lastWord) ||
     words.some((word) => NO_ARTICLE_WORDS.has(word.toLowerCase()));

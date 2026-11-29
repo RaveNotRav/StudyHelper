@@ -3,6 +3,10 @@
  * Strictly uses controlled lesson entity/property swaps for false items (NO naive "not" insertion).
  */
 
+import {
+  BOILERPLATE_TERM,
+  containsExcludedContent,
+} from '../extraction/index.js';
 import { createRandom } from './random.js';
 import {
   falseStatementFor,
@@ -34,6 +38,20 @@ function ensureContext(statement, topic) {
 }
 
 /**
+ * @param {object} d
+ * @returns {boolean}
+ */
+function isDomainDefinition(d) {
+  return (
+    Boolean(d?.term) &&
+    Boolean(d?.definition) &&
+    !BOILERPLATE_TERM.test(d.term) &&
+    !containsExcludedContent(d.term) &&
+    !containsExcludedContent(d.definition)
+  );
+}
+
+/**
  * @param {unknown} input
  * @param {{
  *   seed?: number | string,
@@ -47,7 +65,7 @@ function ensureContext(statement, topic) {
  */
 export function buildTrueFalse(input, options = {}) {
   const seed = options.seed ?? 0;
-  const definitions = normalizeDefinitions(input);
+  const definitions = normalizeDefinitions(input).filter(isDomainDefinition);
   if (definitions.length < 2) {
     return null;
   }
@@ -219,7 +237,7 @@ function buildSiblingQuestion(group, random, seed, difficulty = 'medium') {
  * Cross-topic or lesson-wide entity swap.
  */
 function buildEntitySwapQuestion(input, group, random, seed, difficulty = 'medium') {
-  const definitions = normalizeDefinitions(input);
+  const definitions = normalizeDefinitions(input).filter(isDomainDefinition);
   const target = random.pick(group.items);
   if (!target || !target.term) {
     return null;

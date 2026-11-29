@@ -128,12 +128,24 @@ export function AppShell() {
     const quizInput =
       selectedDocs.length === 1 ? selectedDocs[0] : { parsedText: combinedText };
 
-    const generated = generateQuiz(quizInput, {
+    let generated = generateQuiz(quizInput, {
       mode,
       count,
       difficulty,
       seed: Date.now(),
     });
+
+    if (generated.questions.length < count) {
+      const fallback = generateQuiz(quizInput, {
+        mode,
+        count,
+        difficulty,
+        seed: 1,
+      });
+      if (fallback.questions.length >= generated.questions.length) {
+        generated = fallback;
+      }
+    }
 
     setActiveQuiz({
       ...generated,

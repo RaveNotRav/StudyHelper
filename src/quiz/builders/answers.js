@@ -81,7 +81,15 @@ export function answerVariants(term, source = {}) {
  * @returns {Array<object>}
  */
 export function selectDistractors(options) {
-  const { candidates, target, count, getText, forbiddenText, topic } = options;
+  const {
+    candidates,
+    target,
+    count,
+    getText,
+    forbiddenText,
+    topic,
+    allowCrossTopic = false,
+  } = options;
   const targetText = getText(target);
   const seen = new Set([targetText.toLowerCase()]);
   const chosen = [];
@@ -90,7 +98,7 @@ export function selectDistractors(options) {
     const text = getText(candidate);
     return (
       candidate !== target &&
-      getTopic(candidate) === topic &&
+      (allowCrossTopic || getTopic(candidate) === topic) &&
       !seen.has(text.toLowerCase()) &&
       !sharesSignificantWord(text, forbiddenText) &&
       !containsAnswer(text, forbiddenText)

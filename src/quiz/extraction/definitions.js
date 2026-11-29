@@ -1,4 +1,21 @@
-import { isMetadataLine, normalizeWhitespace } from './text.js';
+import {
+  hasUnbalancedDelimiters,
+  isMetadataLine,
+  normalizeWhitespace,
+  stripQuoteAttribution,
+} from './text.js';
+
+export const BOILERPLATE_TERM =
+  /^(?:algorithm\s+)?(?:step|example|exercise|problem|activity|assessment|enabling\s+assessment|self[- ]assessment|quiz|review|demo|illustration|case|part|module|chapter|unit|lesson|slide|section|figure|table|gospel(?:\s+reading)?|prayer|opening\s+prayer|closing\s+prayer|objective|objectives|learning\s+outcomes?|references?|agenda|overview)\s*#?\d*\b/iu;
+
+export const IMPERATIVE_EXERCISE_START =
+  /^(?:write|create|draw|find|compute|solve|implement|design|trace|list|give|show|calculate|determine|construct)\b/iu;
+
+export const SCRIPTURE_CITATION =
+  /\b(?:Luke|Matthew|Mark|John|Genesis|Exodus|Psalms?|Proverbs|Romans|Corinthians)\s+\d+\s*:\s*\d+/iu;
+
+export const PSEUDOCODE_MARKER =
+  /\bStep\s+\d+\s*:|\bDeclare\s+variables\b|\bRead\s+values\b|\bAssign\s+the\s+result\b/iu;
 
 const BLOCKED_TERMS = new Set([
   'this',
@@ -81,6 +98,29 @@ function normalizeTerm(value) {
     .replace(/[.:;,!?]+$/u, '')
     .trim();
 
+  // Strip repeated uppercase slide-banner prefix (e.g. "ALGORITHM DEFINITION Algorithm" -> "Algorithm")
+  const bannerMatch = term.match(/^(?<banner>(?:[A-Z]{2,}\s+)+)(?<rest>[A-Z][a-z][\s\S]*)$/u);
+  if (bannerMatch?.groups?.banner && bannerMatch?.groups?.rest) {
+    const bannerWords = bannerMatch.groups.banner.trim().toLowerCase().split(/\s+/u);
+    const restFirst = bannerMatch.groups.rest
+      .trim()
+      .split(/\s+/u)[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9]/gu, '');
+    if (
+      bannerWords.includes(restFirst) ||
+      bannerWords.some((w) =>
+        w === 'definition' ||
+        w === 'overview' ||
+        w === 'introduction' ||
+        w === 'concept' ||
+        w === 'example',
+      )
+    ) {
+      term = bannerMatch.groups.rest.trim();
+    }
+  }
+
   const repeated = term.match(/^(.+?)\s+(?:a|an|the)\s+(.+)$/iu);
   if (repeated) {
     const leftHead = repeated[1].split(/\s+/u)[0].replace(/s$/iu, '').toLowerCase();
@@ -100,7 +140,9 @@ function normalizeTerm(value) {
  * @returns {string}
  */
 function normalizeDefinition(value, term) {
-  let raw = normalizeWhitespace(value).replace(/^["'“”‘’]+|["'“”‘’]+$/gu, '').trim();
+  let raw = stripQuoteAttribution(normalizeWhitespace(value))
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/gu, '')
+    .trim();
   const questionForm = raw.match(/^(?:Do|Does|Are|Is|Can|Could|Should)\s+(?:the\s+)?(.+)\?$/iu);
   if (questionForm) {
     raw = `checks whether ${questionForm[1].trim()}`;
@@ -164,6 +206,15 @@ function isValidTerm(term) {
   if (BLOCKED_TERM_WORD.test(term)) {
     return false;
   }
+  if (BOILERPLATE_TERM.test(term)) {
+    return false;
+  }
+  if (SCRIPTURE_CITATION.test(term) || PSEUDOCODE_MARKER.test(term)) {
+    return false;
+  }
+  if (hasUnbalancedDelimiters(term)) {
+    return false;
+  }
   if (/^(?:slide|page)\s*\d+/iu.test(lower)) {
     return false;
   }
@@ -184,6 +235,10 @@ function isValidDefinition(definition) {
     !definition.endsWith('?') &&
     !definition.endsWith(':') &&
     !WEAK_DEFINITION_START.test(definition) &&
+    !IMPERATIVE_EXERCISE_START.test(definition) &&
+    !SCRIPTURE_CITATION.test(definition) &&
+    !PSEUDOCODE_MARKER.test(definition) &&
+    !hasUnbalancedDelimiters(definition) &&
     !DEFINITION_END_FRAGMENT.test(definition) &&
     !/https?:|www\./iu.test(definition) &&
     !/^(?:slide|page)\s*\d+/iu.test(definition)
@@ -202,13 +257,20 @@ export function parseDefinition(value) {
     !statement ||
     statement.endsWith('?') ||
     statement.endsWith(':') ||
-    isMetadataLine(statement)
+    isMetadataLine(statement) ||
+    SCRIPTURE_CITATION.test(statement) ||
+    PSEUDOCODE_MARKER.test(statement)
   ) {
     return null;
   }
 
+  const cleanedStatement = stripQuoteAttribution(statement);
+  if (hasUnbalancedDelimiters(cleanedStatement)) {
+    return null;
+  }
+
   for (const pattern of DEFINITION_PATTERNS) {
-    const match = statement.match(pattern);
+    const match = cleanedStatement.match(pattern);
     if (!match?.groups) {
       continue;
     }
@@ -217,7 +279,7 @@ export function parseDefinition(value) {
     const definition = normalizeDefinition(match.groups.definition, term);
 
     if (isValidTerm(term) && isValidDefinition(definition)) {
-      return { kind: 'definition', term, definition, statement };
+      return { kind: 'definition', term, definition, statement: cleanedStatement };
     }
   }
 

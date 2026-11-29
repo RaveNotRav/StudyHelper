@@ -3,11 +3,16 @@
  * Purely deterministic, rule-based, and offline.
  */
 
+import {
+  BOILERPLATE_TERM,
+  containsExcludedContent,
+} from '../extraction/index.js';
 import { createRandom } from './random.js';
 import {
   answerVariants,
   capitalizeFirst,
   choiceShape,
+  classifyOptionSemantics,
   containsAnswer,
   formatTerm,
   groupByTopic,
@@ -20,6 +25,7 @@ import {
   sharesSignificantWord,
   similarLength,
   termWithArticle,
+  withinWordLengthBand,
 } from './shared.js';
 
 const VARIANTS = new Set(['definition', 'not', 'purpose', 'term']);
@@ -47,7 +53,12 @@ function hasDefinitionLeak(definition) {
  */
 export function buildMultipleChoice(input, options = {}) {
   const seed = options.seed ?? 0;
-  const definitions = normalizeDefinitions(input);
+  const definitions = normalizeDefinitions(input).filter(
+    (d) =>
+      !BOILERPLATE_TERM.test(d.term) &&
+      !containsExcludedContent(d.term) &&
+      !containsExcludedContent(d.definition),
+  );
   if (definitions.length < 4) {
     return null;
   }
@@ -177,46 +188,92 @@ function buildDefinitionQuestion(definitions, options) {
   }
 
   const answerShape = choiceShape(target.definition);
-  let candidates = definitions.filter(
+  const targetSemantics = classifyOptionSemantics(target.definition);
+  const nonTarget = definitions.filter(
     (d) =>
       d.term.toLowerCase() !== target.term.toLowerCase() &&
-      choiceShape(d.definition) === answerShape,
+      !containsAnswer(d.definition, target.term),
   );
 
-  if (difficulty === 'hard') {
-    const sameTopicCandidates = candidates.filter((d) => d.topic === group.topic);
-    if (sameTopicCandidates.length >= 3) {
-      candidates = sameTopicCandidates;
+  // Tiered distractor selection enforcing semantic category & word-length band (0.4x - 2.2x)
+  const tiers = [
+    // Tier 1: Same semantic category + same syntactic shape + word-length band (same topic)
+    {
+      allowCrossTopic: false,
+      candidates: nonTarget.filter(
+        (d) =>
+          classifyOptionSemantics(d.definition) === targetSemantics &&
+          choiceShape(d.definition) === answerShape &&
+          withinWordLengthBand(d.definition, target.definition),
+      ),
+    },
+    // Tier 2: Same semantic category + word-length band (same topic)
+    {
+      allowCrossTopic: false,
+      candidates: nonTarget.filter(
+        (d) =>
+          classifyOptionSemantics(d.definition) === targetSemantics &&
+          withinWordLengthBand(d.definition, target.definition),
+      ),
+    },
+    // Tier 3: Same semantic category + same syntactic shape + word-length band (cross-topic)
+    {
+      allowCrossTopic: true,
+      candidates: nonTarget.filter(
+        (d) =>
+          classifyOptionSemantics(d.definition) === targetSemantics &&
+          choiceShape(d.definition) === answerShape &&
+          withinWordLengthBand(d.definition, target.definition),
+      ),
+    },
+    // Tier 4: Same semantic category + word-length band (cross-topic)
+    {
+      allowCrossTopic: true,
+      candidates: nonTarget.filter(
+        (d) =>
+          classifyOptionSemantics(d.definition) === targetSemantics &&
+          withinWordLengthBand(d.definition, target.definition),
+      ),
+    },
+    // Tier 5: Same syntactic shape + compatible semantics (never mix etymology/imperatives with definitions)
+    {
+      allowCrossTopic: true,
+      candidates: nonTarget.filter((d) => {
+        const sem = classifyOptionSemantics(d.definition);
+        if (sem === 'origin_etymology' && targetSemantics !== 'origin_etymology') return false;
+        if (targetSemantics === 'origin_etymology' && sem !== 'origin_etymology') return false;
+        if (choiceShape(d.definition) === 'base' && answerShape !== 'base') return false;
+        return choiceShape(d.definition) === answerShape && withinWordLengthBand(d.definition, target.definition);
+      }),
+    },
+  ];
+
+  let distractors = [];
+  for (const tier of tiers) {
+    let pool = tier.candidates;
+    if (difficulty === 'hard' && !tier.allowCrossTopic) {
+      const sameTopic = pool.filter((d) => d.topic === group.topic);
+      if (sameTopic.length >= 3) {
+        pool = sameTopic;
+      }
     }
-  }
-
-  const distractors = selectDistractors({
-    candidates,
-    target,
-    count: 3,
-    getText: (d) => d.definition,
-    forbiddenText: target.term,
-    topic: group.topic,
-  });
-
-  if (distractors.length !== 3) {
-    const fallback = definitions.filter(
-      (d) =>
-        d.term.toLowerCase() !== target.term.toLowerCase() &&
-        !d.definition.toLowerCase().includes(target.term.toLowerCase()),
-    );
-    const fallbackDistractors = selectDistractors({
-      candidates: fallback,
+    const picked = selectDistractors({
+      candidates: pool,
       target,
       count: 3,
       getText: (d) => d.definition,
       forbiddenText: target.term,
       topic: group.topic,
+      allowCrossTopic: tier.allowCrossTopic,
     });
-    if (fallbackDistractors.length !== 3) {
-      return null;
+    if (picked.length === 3) {
+      distractors = picked;
+      break;
     }
-    distractors.splice(0, distractors.length, ...fallbackDistractors);
+  }
+
+  if (distractors.length !== 3) {
+    return null;
   }
 
   const choices = random.shuffle([

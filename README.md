@@ -102,7 +102,7 @@ npm run build:exe
 
 | Gate | Command | Result |
 | :--- | :--- | :--- |
-| **Unit & UI Integration Tests** | `npm test -- --run` | **244 / 244** tests passing across 22 test files |
-| **Goal Contract Gate** | `npm run verify:goal` | **1,879 / 1,879** checks passing (`0` deficits) |
-| **Real-Document Quality Audit** | `npm run verify:goal` | **450 / 450 (100.0%)** clean audited questions (`0` short prompts, `0` leaks, `0` naive negations) |
+| **Unit & UI Integration Tests** | `npm test -- --run` | **252 / 252** tests passing across 23 test files |
+| **Goal Contract Gate** | `npm run verify:goal` | **1,885 / 1,885** checks passing (`0` deficits) |
+| **Real-Document Quality Audit** | `npm run verify:goal` | **444 / 450 (98.7%)** clean audited questions (`0` short prompts, `0` leaks, `0` naive negations) |
 | **Production Build** | `npm run build` | Clean Vite production bundle with local `pdf.worker.min` |

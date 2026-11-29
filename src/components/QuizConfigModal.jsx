@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Play, Sliders, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Info, Play, Sliders, X } from 'lucide-react';
+import { generateQuiz } from '../quiz/engine/index.js';
 
 const DIFFICULTIES = [
   { id: 'easy', label: 'Easy', desc: 'Direct recall & 1-step formulas' },
@@ -11,6 +12,8 @@ const COUNT_PRESETS = [10, 20, 30];
 
 /**
  * Quiz configuration modal for difficulty, question count, and mode.
+ * Computes pre-flight available question count and clamps requested count
+ * so concise modules never silently drop questions in QuizRunner.
  *
  * @param {{
  *   open: boolean,
@@ -24,9 +27,39 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
   const [count, setCount] = useState(30);
   const [mode, setMode] = useState('mixed');
 
+  const quizInput = useMemo(() => {
+    if (selectedDocuments.length === 0) return null;
+    if (selectedDocuments.length === 1) return selectedDocuments[0];
+    const combinedText = selectedDocuments
+      .map((d) => d.parsedText || '')
+      .filter(Boolean)
+      .join('\n\n');
+    return { parsedText: combinedText };
+  }, [selectedDocuments]);
+
+  const availableCount = useMemo(() => {
+    if (!open || !quizInput) return 0;
+    const preview30 = generateQuiz(quizInput, {
+      mode,
+      count: 30,
+      difficulty,
+      seed: 1,
+    });
+    return preview30.totalValidQuestions ?? preview30.questions?.length ?? 0;
+  }, [open, quizInput, mode, difficulty]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (availableCount > 0 && count > availableCount) {
+      setCount(availableCount);
+    }
+  }, [open, availableCount, count]);
+
   if (!open) return null;
 
   const hasMath = selectedDocuments.some((doc) => doc.hasMath);
+  const effectiveMax = Math.max(1, availableCount);
+  const clampedCount = availableCount > 0 ? Math.min(count, availableCount) : count;
 
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Configure Quiz">
@@ -79,41 +112,73 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
         </div>
 
         <div>
-          <label style={{ display: 'block', fontWeight: 700, fontSize: '0.9rem', marginBottom: '0.5rem' }}>
-            Question Count
-          </label>
-          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-            {COUNT_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className={`neu-btn ${count === preset ? 'active' : ''}`}
-                style={{
-                  flex: 1,
-                  padding: '0.55rem',
-                  border: count === preset ? '2px solid var(--accent-blue)' : undefined,
-                }}
-                onClick={() => setCount(preset)}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <label style={{ fontWeight: 700, fontSize: '0.9rem' }}>
+              Question Count
+            </label>
+            {availableCount > 0 && availableCount < 30 && (
+              <span
+                className="neu-badge neu-badge-blue"
+                style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 600 }}
               >
-                {preset}
-              </button>
-            ))}
-            <input
-              type="number"
-              min={1}
-              max={100}
-              aria-label="Custom question count"
-              className="neu-input"
-              style={{ width: 84, padding: '0.5rem 0.65rem', textAlign: 'center' }}
-              value={count}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                if (Number.isInteger(next) && next >= 1 && next <= 100) {
-                  setCount(next);
-                }
-              }}
-            />
+                <Info size={12} />
+                Up to {availableCount} unique questions available for this lesson
+              </span>
+            )}
           </div>
+          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+            {COUNT_PRESETS.map((preset) => {
+              const isDisabled = preset > availableCount;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  disabled={isDisabled}
+                  className={`neu-btn ${clampedCount === preset ? 'active' : ''}`}
+                  style={{
+                    flex: 1,
+                    padding: '0.55rem',
+                    opacity: isDisabled ? 0.45 : 1,
+                    cursor: isDisabled ? 'not-allowed' : 'pointer',
+                    border: clampedCount === preset ? '2px solid var(--accent-blue)' : undefined,
+                  }}
+                  onClick={() => setCount(preset)}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <label
+                htmlFor="custom-question-count"
+                style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}
+              >
+                Custom
+              </label>
+              <input
+                id="custom-question-count"
+                type="number"
+                min={1}
+                max={effectiveMax}
+                disabled={availableCount === 0}
+                aria-label="Custom question count"
+                className="neu-input"
+                style={{ width: 72, padding: '0.5rem 0.55rem', textAlign: 'center' }}
+                value={clampedCount}
+                onChange={(e) => {
+                  const next = Number(e.target.value);
+                  if (Number.isInteger(next) && next >= 1) {
+                    setCount(availableCount > 0 ? Math.min(next, availableCount) : next);
+                  }
+                }}
+              />
+            </div>
+          </div>
+          {availableCount === 0 && (
+            <p role="alert" style={{ fontSize: '0.8rem', color: 'var(--accent-rose)', marginTop: '0.45rem', fontWeight: 600 }}>
+              No valid questions available for this mode in the selected lesson.
+            </p>
+          )}
         </div>
 
         <div>
@@ -158,7 +223,8 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
           <button
             type="button"
             className="neu-btn neu-btn-primary"
-            onClick={() => onGenerate({ difficulty, count, mode })}
+            disabled={availableCount === 0}
+            onClick={() => onGenerate({ difficulty, count: clampedCount, mode })}
           >
             <Play size={16} />
             Generate Quiz

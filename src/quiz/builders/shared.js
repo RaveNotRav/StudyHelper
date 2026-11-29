@@ -2,12 +2,14 @@ export {
   BLANK,
   capitalizeFirst,
   choiceShape,
+  classifyOptionSemantics,
   formatTerm,
   isPluralTerm,
   sharesSignificantWord,
   significantWords,
   similarLength,
   termWithArticle,
+  withinWordLengthBand,
   wordCount,
 } from './text.js';
 export {

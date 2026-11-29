@@ -4,6 +4,7 @@ export {
   answerVariants,
   capitalizeFirst,
   choiceShape,
+  classifyOptionSemantics,
   containsAnswer,
   falseStatementFor,
   findAttributeSwap,
@@ -25,6 +26,7 @@ export {
   similarLength,
   statementFor,
   termWithArticle,
+  withinWordLengthBand,
   wordCount,
 } from './shared.js';
 export { buildMultipleChoice } from './multipleChoice.js';

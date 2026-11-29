@@ -13,13 +13,17 @@ const PERSON_NAME = /^(?:dr|prof|mr|mrs|ms)\.?\s+[a-z][a-z .'-]{1,60}$/iu;
 const FIGURE_CAPTION = /^(?:fig(?:ure)?|table|chart|exhibit)\s*\.?\s*\d+\b/iu;
 const URL_OR_CITATION =
   /(?:https?:\/\/|www\.|doi:|\bdoi\.org\b|\bet\s+al\.?\b|\bretrieved\b|\bpp?\.\s*\d+)/iu;
+const SCRIPTURE_CITATION =
+  /\b(?:Luke|Matthew|Mark|John|Genesis|Exodus|Psalms?|Proverbs|Romans|Corinthians)\s+\d+\s*:\s*\d+/iu;
+const PSEUDOCODE_STEP =
+  /\bStep\s+\d+\s*:|\bDeclare\s+variables\b|\bRead\s+values\b|\bAssign\s+the\s+result\b/iu;
 const BULLET_LINE = /^\s*(?:[-*•▪◦■✓➢❑]|\d+[.)]|o)\s+/iu;
 
 const SECTION_PATTERNS = [
   {
     label: 'devotional',
     pattern:
-      /^(?:a reading of the holy gospel|holy gospel|gospel(?:\s+reading)?|prayers?|lasallian prayers?|reflection|devotional|scripture(?:\s+reading)?|let us pray|let us remember)\b/iu,
+      /^(?:a reading of the holy gospel|holy gospel|gospel(?:\s+reading)?|(?:opening|closing)\s+prayers?|prayers?|lasallian prayers?|reflection|devotional|scripture(?:\s+reading)?|let us pray|let us remember)\b/iu,
   },
   {
     label: 'references',
@@ -33,7 +37,7 @@ const SECTION_PATTERNS = [
   {
     label: 'seatwork/instructions',
     pattern:
-      /^(?:seatwork|activities?\b(?!\s+(?:diagram|model))|exercises?|rubrics?|instructions?|assessment(?:\s+prompts?)?|enabling assessment|assignments?|quizzes?|group work|discussion questions?)\b/iu,
+      /^(?:seatwork|activities?\b(?!\s+(?:diagram|model))|exercises?|rubrics?|instructions?|assessment(?:\s+prompts?)?|enabling\s+assessment|self[- ]assessment|assignments?|quizzes?|group work|discussion questions?)\b/iu,
   },
   {
     label: 'closing/agenda',
@@ -71,7 +75,7 @@ const EXCLUDED_CONTENT = [
   {
     label: 'devotional',
     pattern:
-      /\b(?:prayers?|gospel(?:\s+reading)?|reflection|devotional|scripture|lasallian|holy gospel)\b/iu,
+      /\b(?:(?:opening|closing)\s+prayers?|prayers?|gospel(?:\s+reading)?|reflection|devotional|scripture|lasallian|holy gospel)\b|\b(?:Luke|Matthew|Mark|John|Genesis|Exodus|Psalms?|Proverbs|Romans|Corinthians)\s+\d+\s*:\s*\d+/iu,
   },
   {
     label: 'presenter/author',
@@ -95,7 +99,7 @@ const EXCLUDED_CONTENT = [
   {
     label: 'seatwork/instructions',
     pattern:
-      /\b(?:seatwork|rubrics?|assessment prompts?|enabling assessment|instructions?:|discussion questions?)\b/iu,
+      /\b(?:seatwork|rubrics?|assessment prompts?|enabling\s+assessment|self[- ]assessment|instructions?:|discussion questions?)\b|\bStep\s+\d+\s*:|\bDeclare\s+variables\b|\bRead\s+values\b|\bAssign\s+the\s+result\b/iu,
   },
   {
     label: 'closing/agenda',
@@ -213,6 +217,12 @@ export function classifyExcludedLine(value) {
   if (FIGURE_CAPTION.test(candidate)) {
     return 'captions';
   }
+  if (SCRIPTURE_CITATION.test(candidate)) {
+    return 'devotional';
+  }
+  if (PSEUDOCODE_STEP.test(candidate)) {
+    return 'seatwork';
+  }
   if (URL_OR_CITATION.test(candidate)) {
     return 'references';
   }
@@ -244,6 +254,10 @@ function looksLikeLessonHeading(value, allowSingleWord = false) {
   }
   if (CITATION_LINE.test(candidate)) {
     return false;
+  }
+  // Merged ALL-CAPS slide banner + first sentence (e.g. "ALGORITHM DEFINITION Algorithm is...")
+  if (/^(?:[A-Z]{2,}\s+){2,}[A-Z][a-z]/u.test(candidate)) {
+    return true;
   }
   if (/[.!?]$/u.test(candidate)) {
     return false;

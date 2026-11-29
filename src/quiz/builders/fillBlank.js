@@ -3,6 +3,13 @@
  * Blanks a single key word from lesson-grounded statements.
  */
 
+import {
+  BOILERPLATE_TERM,
+  containsExcludedContent,
+  hasUnbalancedDelimiters,
+  PSEUDOCODE_MARKER,
+  SCRIPTURE_CITATION,
+} from '../extraction/index.js';
 import { createRandom } from './random.js';
 import {
   BLANK,
@@ -17,6 +24,49 @@ import {
   pickTopicGroup,
   wordCount,
 } from './shared.js';
+
+const FINITE_VERB_PATTERN =
+  /\b(?:is|are|was|were|refers?|means?|uses?|used|measures?|consists?|provides?|defines?|describes?|represents?|separates?|controls?|executes?|stores?|performs?|handles?|allows?|requires?|checks?|tracks?|translates?|processes?|generates?|contains?|includes?|involves?|depends?|determines?|produces?|creates?|builds?|supports?|ensures?|organizes?|manages?|evaluates?|focuses?|solves?|operates?|connects?|enables?|helps?|takes?|gives?|makes?|has|have|can|may|must|should|will|carries|fills|packages|codes|moves|catalyze|catalyzes|converts?)\b/iu;
+
+const COLON_EXERCISE_OR_LABEL =
+  /\b(?:example|step|exercise|problem|assessment|activity|case|figure|table)\s*#?\d*\s*:|:\s*(?:write|create|draw|find|compute|solve|implement|design|trace|list|give|show|calculate|determine|construct)\b/iu;
+
+/**
+ * Verify a sentence is a clean declarative statement suitable for cloze blanking.
+ *
+ * @param {string} statement
+ * @returns {boolean}
+ */
+function isCleanDeclarativeSentence(statement) {
+  if (!statement || !FINITE_VERB_PATTERN.test(statement)) {
+    return false;
+  }
+  if (
+    COLON_EXERCISE_OR_LABEL.test(statement) ||
+    BOILERPLATE_TERM.test(statement) ||
+    SCRIPTURE_CITATION.test(statement) ||
+    PSEUDOCODE_MARKER.test(statement) ||
+    containsExcludedContent(statement) ||
+    hasUnbalancedDelimiters(statement)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Check if a match position is adjacent to a hyphen or detached hyphen (" - ").
+ *
+ * @param {string} statement
+ * @param {number} index
+ * @param {number} length
+ * @returns {boolean}
+ */
+function isAdjacentToHyphen(statement, index, length) {
+  const before = statement.slice(Math.max(0, index - 3), index);
+  const after = statement.slice(index + length, index + length + 3);
+  return /[-–—]\s*$/u.test(before) || /^\s*[-–—]/u.test(after);
+}
 
 /**
  * @param {string} value
@@ -93,8 +143,14 @@ export function buildFillBlank(input, options = {}) {
       );
 
       for (const fact of group.items) {
+        if (!isCleanDeclarativeSentence(fact.statement)) {
+          continue;
+        }
         const match = fact.statement.match(pattern);
         if (!match || match.index === undefined) {
+          continue;
+        }
+        if (isAdjacentToHyphen(fact.statement, match.index, wordToBlank.length)) {
           continue;
         }
 
@@ -112,6 +168,7 @@ export function buildFillBlank(input, options = {}) {
           isOldStyle ||
           afterBlank.startsWith(':') ||
           !rawPrompt.includes(BLANK) ||
+          /_____\s*[-–—]|[-–—]\s*_____/u.test(rawPrompt) ||
           rawPrompt.length <= wordToBlank.length + 8 ||
           containsAnswer(rawPrompt, wordToBlank)
         ) {
@@ -138,6 +195,39 @@ export function buildFillBlank(input, options = {}) {
   }
 
   const candidates = preferred.length > 0 ? preferred : fallback;
+  if (candidates.length === 0) {
+    for (const fact of group.items) {
+      if (fact.kind !== 'fact' || !isCleanDeclarativeSentence(fact.statement)) continue;
+      const words = fact.statement.match(/\b[A-Za-z][a-z]{4,18}\b/gu) ?? [];
+      for (const wordToBlank of words) {
+        const pattern = new RegExp(
+          `(?<![A-Za-z0-9])${escapeRegExp(wordToBlank)}(?![A-Za-z0-9])`,
+          'iu',
+        );
+        const match = fact.statement.match(pattern);
+        if (!match || match.index === undefined || match.index === 0) continue;
+        if (isAdjacentToHyphen(fact.statement, match.index, wordToBlank.length)) continue;
+        const rawPrompt = fact.statement.replace(pattern, BLANK);
+        if (
+          !rawPrompt.includes(BLANK) ||
+          /_____\s*[-–—]|[-–—]\s*_____/u.test(rawPrompt) ||
+          rawPrompt.length <= wordToBlank.length + 8 ||
+          containsAnswer(rawPrompt, wordToBlank)
+        ) {
+          continue;
+        }
+        candidates.push({
+          term: wordToBlank,
+          fullTerm: wordToBlank,
+          definition: fact.statement,
+          statement: fact.statement,
+          prompt: ensurePromptLength(rawPrompt, group.topic),
+          topic: group.topic,
+        });
+        break;
+      }
+    }
+  }
   const target = random.pick(candidates);
   if (!target) {
     return null;

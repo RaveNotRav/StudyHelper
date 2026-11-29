@@ -1,4 +1,10 @@
-import { parseDefinition } from './definitions.js';
+import {
+  BOILERPLATE_TERM,
+  IMPERATIVE_EXERCISE_START,
+  parseDefinition,
+  PSEUDOCODE_MARKER,
+  SCRIPTURE_CITATION,
+} from './definitions.js';
 import { extractEnumerations, parseEnumeration } from './enumerations.js';
 import {
   containsExcludedContent,
@@ -7,16 +13,25 @@ import {
   isExcludedLine,
   isExcludedSectionHeading,
 } from './exclusions.js';
-import { isLikelyHeading, splitIntoUnits } from './text.js';
+import {
+  fixPdfKerning,
+  hasUnbalancedDelimiters,
+  isLikelyHeading,
+  splitIntoUnits,
+  stripQuoteAttribution,
+} from './text.js';
 
 export {
   cleanTopic,
+  fixPdfKerning,
+  hasUnbalancedDelimiters,
   isLikelyHeading,
   isMetadataLine,
   normalizeWhitespace,
   splitIntoUnits,
   splitSentences,
   stripBullet,
+  stripQuoteAttribution,
 } from './text.js';
 export {
   containsExcludedContent,
@@ -25,7 +40,13 @@ export {
   isExcludedLine,
   isExcludedSectionHeading,
 } from './exclusions.js';
-export { parseDefinition } from './definitions.js';
+export {
+  BOILERPLATE_TERM,
+  IMPERATIVE_EXERCISE_START,
+  parseDefinition,
+  PSEUDOCODE_MARKER,
+  SCRIPTURE_CITATION,
+} from './definitions.js';
 export { extractEnumerations, parseEnumeration } from './enumerations.js';
 export { detectQuantitativeLesson, extractMathFormulas } from './math.js';
 
@@ -38,6 +59,15 @@ function isUsefulFact(unit) {
   const words = text.match(/[a-z][a-z'-]*/giu) ?? [];
 
   if (text.endsWith('?') || text.endsWith(':')) {
+    return false;
+  }
+  if (
+    BOILERPLATE_TERM.test(text) ||
+    IMPERATIVE_EXERCISE_START.test(text) ||
+    SCRIPTURE_CITATION.test(text) ||
+    PSEUDOCODE_MARKER.test(text) ||
+    hasUnbalancedDelimiters(text)
+  ) {
     return false;
   }
   if (/=>|^[{}[\]();=<>]+$/u.test(text)) {

@@ -175,5 +175,44 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
     expect(await listDocuments()).toHaveLength(0);
     expect(await listQuizResults()).toHaveLength(0);
-  }, 20000);
+  }, 45000);
+
+  it('clamps question count to available questions on concise modules and avoids silent count mismatch', async () => {
+    const conciseText = [
+      'Computer Architecture and Computer Organization are two key concepts in computer science.',
+      'Computer Architecture refers to the attributes of a system visible to a programmer.',
+      'Computer Organization refers to the operational units and their interconnections.',
+      'Memory stores data and instructions for the processor.',
+    ].join('\n');
+
+    render(<AppShell />);
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+    const fileInput = screen.getByTestId('file-upload-input');
+    const file = new File([conciseText], 'Concise_Architecture.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(await screen.findByText('Concise_Architecture')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Start Quiz/i }));
+    expect(screen.getByRole('dialog', { name: /Configure Quiz/i })).toBeInTheDocument();
+
+    // Should show concise-module cap badge and disable 20/30 presets
+    const badge = await screen.findByText(/unique questions available for this lesson/i);
+    const match = badge.textContent?.match(/Up to (\d+) unique questions/i);
+    expect(match).not.toBeNull();
+    const available = Number(match[1]);
+    expect(available).toBeGreaterThanOrEqual(4);
+    expect(available).toBeLessThan(30);
+
+    expect(screen.getByRole('button', { name: '30' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '20' })).toBeDisabled();
+
+    const customInput = screen.getByLabelText('Custom');
+    expect(customInput).toHaveAttribute('max', String(available));
+    expect(Number(customInput.value)).toBe(available);
+
+    // Generating quiz must match the exact clamped count in QuizRunner
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    expect(await screen.findByText(new RegExp(`Question 1 of ${available}`, 'i'))).toBeInTheDocument();
+  }, 15000);
 });

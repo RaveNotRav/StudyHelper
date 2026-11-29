@@ -1,4 +1,10 @@
 import { findExcludedContent } from '../extraction/exclusions.js';
+import {
+  BOILERPLATE_TERM,
+  PSEUDOCODE_MARKER,
+  SCRIPTURE_CITATION,
+} from '../extraction/definitions.js';
+import { hasUnbalancedDelimiters } from '../extraction/text.js';
 import { isRecord } from './common.js';
 
 const WEAK_TERM_START = new Set([
@@ -244,6 +250,12 @@ export function findQualityIssues(question) {
     if (PAGE_HEADER.test(entry.text) || SLIDE_HEADER.test(entry.text)) {
       add('page_header', entry.field, 'Text looks like a page, slide, or course header.');
     }
+    if (hasUnbalancedDelimiters(entry.text)) {
+      add('unbalanced_delimiters', entry.field, 'Text contains unbalanced quotes or parentheses.');
+    }
+    if (SCRIPTURE_CITATION.test(entry.text) || PSEUDOCODE_MARKER.test(entry.text)) {
+      add('excluded_content', entry.field, 'Text contains scripture citation or pseudocode step marker.');
+    }
     const excluded = findExcludedContent(entry.text);
     if (excluded.length > 0) {
       add(
@@ -257,6 +269,9 @@ export function findQualityIssues(question) {
   for (const term of termValues(question)) {
     if (isWeakTerm(term)) {
       add('weak_term', 'term', `Term "${term}" starts with a pronoun, determiner, or stopword.`);
+    }
+    if (BOILERPLATE_TERM.test(term)) {
+      add('excluded_content', 'term', `Term "${term}" matches classroom boilerplate or structural header.`);
     }
     if (FIGURE_LABEL.test(term) || YEAR.test(term)) {
       add('term_label', 'term', `Term "${term}" is a figure or year label.`);
