@@ -20,7 +20,7 @@ import {
   termWithArticle,
   withinWordLengthBand,
 } from '../../src/quiz/builders/index.js';
-import { statementFor } from '../../src/quiz/builders/statements.js';
+import { falseStatementFor, statementFor } from '../../src/quiz/builders/statements.js';
 import { generateQuiz } from '../../src/quiz/engine/index.js';
 import { findQualityIssues } from '../../src/quiz/validation/quality.js';
 import { reconstructPdfPage } from '../../src/parsers/pdf-layout.js';
@@ -573,4 +573,96 @@ describe('live-testing extraction & hygiene regressions', () => {
       expect(['adds', 'controls', 'y^ i']).not.toContain(String(q.answer ?? '').trim().toLowerCase());
     }
   }, 30000);
+
+  it('prevents broken term + "is" + definition grammar ("is A <noun> <verb>", "is Add", "The model too complex", "A variance")', () => {
+    // 1. termWithArticle omits articles on uncountable/abstract terms and adjective fragments
+    expect(termWithArticle('variance', { capitalize: true })).toBe('Variance');
+    expect(termWithArticle('bias', { capitalize: true })).toBe('Bias');
+    expect(termWithArticle('overfitting', { capitalize: true })).toBe('Overfitting');
+    expect(termWithArticle('underfitting', { capitalize: true })).toBe('Underfitting');
+    expect(termWithArticle('regularization', { capitalize: true })).toBe('Regularization');
+    expect(termWithArticle('model too complex', { capitalize: true })).toBe('Model Too Complex');
+
+    // 2. statementFor / falseStatementFor skip finite-verb clauses after "is"
+    expect(
+      falseStatementFor(
+        { term: 'model too complex', definition: 'a symptom of high capacity' },
+        { term: 'overfitting', definition: 'A model has too many parameters and memorizes noise' },
+      ),
+    ).toBeNull();
+    expect(
+      statementFor({
+        term: 'overfitting',
+        definition: 'A model memorizes training noise instead of underlying patterns',
+      }),
+    ).toBeNull();
+
+    // 3. Imperative base-verb definitions convert cleanly to gerunds instead of "is Add/Use/Control..."
+    expect(
+      falseStatementFor(
+        { term: 'variance', definition: 'sensitivity to training fluctuations' },
+        { term: 'noise injection', definition: 'Add small amounts of noise to training data' },
+      ),
+    ).toBe('Variance is adding small amounts of noise to training data.');
+    expect(
+      falseStatementFor(
+        { term: 'bias', definition: 'systematic approximation error' },
+        { term: 'regularization', definition: 'Control parameter magnitude to reduce overfitting' },
+      ),
+    ).toBe('Bias is controlling parameter magnitude to reduce overfitting.');
+
+    // 4. Lowercases leading word after "is" while preserving acronyms (L1, CPU, API, MVC)
+    expect(
+      statementFor({
+        term: 'overfitting',
+        definition: 'A modeling error where a model learns noise',
+      }),
+    ).toBe('Overfitting is a modeling error where a model learns noise.');
+    expect(
+      statementFor({
+        term: 'regularization',
+        definition: 'L1 penalty regularization that drives irrelevant weights to zero',
+      }),
+    ).toBe('Regularization is L1 penalty regularization that drives irrelevant weights to zero.');
+
+    // 5. End-to-end buildTrueFalse never produces broken concatenation grammar across seeds
+    const mlDefinitions = [
+      {
+        term: 'model too complex',
+        definition: 'A model has too many parameters and memorizes noise',
+        topic: 'Regularization',
+      },
+      {
+        term: 'variance',
+        definition: 'sensitivity of predictions to fluctuations in the training set',
+        topic: 'Regularization',
+      },
+      {
+        term: 'bias',
+        definition: 'systematic error from overly simplistic model assumptions',
+        topic: 'Regularization',
+      },
+      {
+        term: 'noise injection',
+        definition: 'Add small amounts of noise to training inputs during optimization',
+        topic: 'Regularization',
+      },
+      {
+        term: 'regularization',
+        definition: 'a penalty method that shrinks model weights to improve generalization',
+        topic: 'Regularization',
+      },
+    ];
+
+    for (let seed = 0; seed < 25; seed += 1) {
+      for (const variant of ['true', 'false']) {
+        const tf = buildTrueFalse(mlDefinitions, { seed, variant });
+        if (!tf) continue;
+        expect(tf.prompt).not.toMatch(/\bis\s+A\s+[a-z]+\s+(?:is|are|has|have|can|will|does|memorizes|uses)\b/u);
+        expect(tf.prompt).not.toMatch(/\bis\s+(?:Add|Use|Create|Reduce|Increase|Prevent|Control)\b/u);
+        expect(tf.prompt).not.toMatch(/\bThe\s+model\s+too\s+complex\b/iu);
+        expect(tf.prompt).not.toMatch(/\bA\s+variance\b/iu);
+      }
+    }
+  });
 });

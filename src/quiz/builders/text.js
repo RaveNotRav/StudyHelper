@@ -328,9 +328,15 @@ export function wordCount(value) {
 }
 
 const NO_ARTICLE_SUFFIX = /(?:sis|ism|ity|ness|ship|ology|ics)$/iu;
+const ADJECTIVE_FRAGMENT_MODIFIER =
+  /\b(?:too|very|overly|excessively|extremely|highly|poorly)\b/iu;
+const ADJECTIVE_FRAGMENT_END =
+  /\b(?:complex|simple|noisy|unstable|imbalanced|unbalanced|insufficient|excessive)$/iu;
 const NO_ARTICLE_WORDS = new Set([
   'abstraction',
+  'accuracy',
   'analysis',
+  'bias',
   'cohesion',
   'complexity',
   'computing',
@@ -340,11 +346,14 @@ const NO_ARTICLE_WORDS = new Set([
   'debugging',
   'diffusion',
   'documentation',
+  'dropout',
   'elicitation',
   'encapsulation',
   'engineering',
+  'entropy',
   'ethnography',
   'fermentation',
+  'generalization',
   'hardware',
   'heredity',
   'homeostasis',
@@ -355,15 +364,21 @@ const NO_ARTICLE_WORDS = new Set([
   'management',
   'mathematics',
   'memory',
+  'noise',
+  'normalization',
+  'optimization',
   'organization',
   'osmosis',
+  'overfitting',
   'performance',
   'photosynthesis',
   'polymorphism',
+  'precision',
   'programming',
   'prototyping',
   'recursion',
   'refactoring',
+  'regularization',
   'respiration',
   'science',
   'security',
@@ -373,7 +388,9 @@ const NO_ARTICLE_WORDS = new Set([
   'testing',
   'theory',
   'transport',
+  'underfitting',
   'validation',
+  'variance',
   'verification',
 ]);
 
@@ -386,7 +403,10 @@ export function isPluralTerm(value) {
   if (PLURAL_IRREGULARS.has(term)) {
     return true;
   }
-  return /[a-z]s$/u.test(term) && !/(?:ss|us|is)$/u.test(term);
+  if (NO_ARTICLE_WORDS.has(term)) {
+    return false;
+  }
+  return /[a-z]s$/u.test(term) && !/(?:ss|us|is|ias)$/u.test(term);
 }
 
 /**
@@ -408,12 +428,16 @@ export function termWithArticle(value, options = {}) {
   const lastWord = words[words.length - 1].toLowerCase();
   const isGerundStart = firstWord.length > 4 && firstWord.endsWith('ing');
   const isNumberedLabel = words.length >= 2 && /^\d+[a-z]?$/iu.test(lastWord);
+  const isAdjectiveFragment =
+    words.length > 1 &&
+    (ADJECTIVE_FRAGMENT_MODIFIER.test(lower) || ADJECTIVE_FRAGMENT_END.test(lower));
   const hasArticle =
     /^(?:a|an|the)\s+/iu.test(term) ||
     /^[A-Z0-9-]{2,}$/u.test(term) ||
     isPluralTerm(term) ||
     isGerundStart ||
     isNumberedLabel ||
+    isAdjectiveFragment ||
     NO_ARTICLE_SUFFIX.test(lastWord) ||
     NO_ARTICLE_WORDS.has(lastWord) ||
     words.some((word) => NO_ARTICLE_WORDS.has(word.toLowerCase()));

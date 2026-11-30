@@ -8,6 +8,125 @@ const FINITE_PREDICATE_START = new RegExp(
   'iu',
 );
 
+const SUBJECT_FINITE_VERB_CLAUSE =
+  /^(?:a|an|the)\s+[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*)?\s+(?:is|are|was|were|has|have|had|can|could|will|would|shall|should|may|might|must|does|do|did|memorizes|uses|learns|fits|captures|produces|creates|makes|takes|gives|performs|occurs|fails|tends|helps|leads|causes|results|contains|includes|requires|allows|enables|prevents|reduces|increases|decreases|controls|adds|balances|penalizes|shrinks|applies)\b/iu;
+
+const IMPERATIVE_GERUNDS = {
+  add: 'adding',
+  adjust: 'adjusting',
+  apply: 'applying',
+  avoid: 'avoiding',
+  balance: 'balancing',
+  build: 'building',
+  check: 'checking',
+  combine: 'combining',
+  compare: 'comparing',
+  control: 'controlling',
+  create: 'creating',
+  decrease: 'decreasing',
+  divide: 'dividing',
+  drop: 'dropping',
+  enable: 'enabling',
+  ensure: 'ensuring',
+  estimate: 'estimating',
+  evaluate: 'evaluating',
+  find: 'finding',
+  fit: 'fitting',
+  increase: 'increasing',
+  keep: 'keeping',
+  limit: 'limiting',
+  maximize: 'maximizing',
+  measure: 'measuring',
+  minimize: 'minimizing',
+  normalize: 'normalizing',
+  optimize: 'optimizing',
+  penalize: 'penalizing',
+  prevent: 'preventing',
+  reduce: 'reducing',
+  remove: 'removing',
+  replace: 'replacing',
+  scale: 'scaling',
+  select: 'selecting',
+  set: 'setting',
+  shrink: 'shrinking',
+  split: 'splitting',
+  train: 'training',
+  update: 'updating',
+  use: 'using',
+};
+
+/**
+ * Lowercase the first character of a predicate/definition unless it starts with an acronym (L1, CPU, API).
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function lowercasePredicateStart(value) {
+  const text = normalizeWhitespace(value);
+  if (!text) {
+    return text;
+  }
+  const firstToken = text.split(/\s+/u)[0];
+  if (/^[A-Z0-9][A-Z0-9-]{1,}\b/u.test(firstToken) || /^[A-Z]\d+\b/u.test(firstToken)) {
+    return text;
+  }
+  return text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/**
+ * Convert an imperative base-verb phrase ("Add small amounts...") into a gerund ("adding small amounts...")
+ * so it joins grammatically after "is/are".
+ *
+ * @param {string} def
+ * @returns {string | null}
+ */
+function imperativeToGerund(def) {
+  const match = def.match(/^([A-Za-z]+)\s+(.+)$/u);
+  if (!match) {
+    return null;
+  }
+  const gerund = IMPERATIVE_GERUNDS[match[1].toLowerCase()];
+  if (!gerund || /^(?:of|in|between)\b/iu.test(match[2])) {
+    return null;
+  }
+  return `${gerund} ${match[2]}`;
+}
+
+/**
+ * Safely join a term and definition into a grammatical declarative sentence.
+ * Returns null when the definition is a standalone finite-verb clause ("A model has...").
+ *
+ * @param {{ term: string, statement?: string }} subjectDef
+ * @param {string} rawDefinition
+ * @returns {string | null}
+ */
+function composeTermStatement(subjectDef, rawDefinition) {
+  const def = normalizeWhitespace(rawDefinition).replace(/[.!?]+$/u, '');
+  if (!def || SUBJECT_FINITE_VERB_CLAUSE.test(def)) {
+    return null;
+  }
+
+  const subject = termWithArticle(subjectDef.term, { capitalize: true });
+  const pluralSubject = isPluralTerm(subjectDef.term);
+  const firstWord = def.split(/\s+/u)[0] ?? '';
+  const isBareImperative =
+    Boolean(IMPERATIVE_GERUNDS[firstWord.toLowerCase()]) &&
+    (!pluralSubject || /^[A-Z]/u.test(firstWord));
+
+  if (isBareImperative) {
+    const gerundDef = imperativeToGerund(def);
+    if (gerundDef) {
+      return `${subject} ${getCopula(subjectDef)} ${gerundDef}.`;
+    }
+  }
+
+  if (FINITE_PREDICATE_START.test(def)) {
+    return `${subject} ${lowercasePredicateStart(def)}.`;
+  }
+
+  return `${subject} ${getCopula(subjectDef)} ${lowercasePredicateStart(def)}.`;
+}
+
 const INTERROGATIVE_FRAGMENT =
   /(?:^|\b)(?:what|who|where|when|why|how)\s+(?:is|are|was|were|do|does|did)\b|\?\s*$/iu;
 
@@ -53,7 +172,7 @@ export function getCopula(definition) {
 
 /**
  * @param {{ term: string, definition: string, statement?: string }} definition
- * @returns {string}
+ * @returns {string | null}
  */
 export function statementFor(definition) {
   const statement = normalizeWhitespace(definition.statement).replace(
@@ -70,23 +189,16 @@ export function statementFor(definition) {
     return statement;
   }
 
-  if (FINITE_PREDICATE_START.test(definition.definition)) {
-    return `${termWithArticle(definition.term, { capitalize: true })} ${definition.definition}.`;
-  }
-
-  return `${termWithArticle(definition.term, { capitalize: true })} ${getCopula(definition)} ${definition.definition}.`;
+  return composeTermStatement(definition, definition.definition);
 }
 
 /**
  * @param {{ term: string, definition: string, statement?: string }} definition
  * @param {{ term: string, definition: string }} other
- * @returns {string}
+ * @returns {string | null}
  */
 export function falseStatementFor(definition, other) {
-  if (FINITE_PREDICATE_START.test(other.definition)) {
-    return `${termWithArticle(definition.term, { capitalize: true })} ${other.definition}.`;
-  }
-  return `${termWithArticle(definition.term, { capitalize: true })} ${getCopula(definition)} ${other.definition}.`;
+  return composeTermStatement(definition, other.definition);
 }
 
 /**

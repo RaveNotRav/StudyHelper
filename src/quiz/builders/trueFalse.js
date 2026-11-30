@@ -108,28 +108,33 @@ export function buildTrueFalse(input, options = {}) {
  * @returns {object | null}
  */
 function buildTrueQuestion(definitions, topic, random, seed, difficulty) {
-  const target = random.pick(definitions);
-  if (!target) {
-    return null;
+  const picked = random.pick(definitions);
+  const ordered = picked ? [picked, ...definitions.filter((d) => d !== picked)] : [];
+
+  for (const target of ordered) {
+    const rawStatement = statementFor(target);
+    if (!rawStatement) {
+      continue;
+    }
+    const statement = ensureContext(rawStatement, topic);
+    if (isInterrogativeStatement(rawStatement) || isInterrogativeStatement(statement)) {
+      continue;
+    }
+
+    return {
+      id: makeQuestionId('true_false', seed, `${target.term}:true:${difficulty}`),
+      type: 'true_false',
+      variant: 'true',
+      prompt: statement,
+      statement,
+      answer: true,
+      difficulty,
+      source: { term: target.term, definition: target.definition, topic },
+      topic,
+    };
   }
 
-  const rawStatement = statementFor(target);
-  const statement = ensureContext(rawStatement, topic);
-  if (isInterrogativeStatement(rawStatement) || isInterrogativeStatement(statement)) {
-    return null;
-  }
-
-  return {
-    id: makeQuestionId('true_false', seed, `${target.term}:true:${difficulty}`),
-    type: 'true_false',
-    variant: 'true',
-    prompt: statement,
-    statement,
-    answer: true,
-    difficulty,
-    source: { term: target.term, definition: target.definition, topic },
-    topic,
-  };
+  return null;
 }
 
 /**
@@ -204,37 +209,44 @@ function buildAttributeQuestion(input, group, seed, difficulty = 'medium') {
  * Same-category sibling swap.
  */
 function buildSiblingQuestion(group, random, seed, difficulty = 'medium') {
-  const target = random.pick(group.items);
-  if (!target) {
-    return null;
+  const pickedTarget = random.pick(group.items);
+  const targets = pickedTarget ? [pickedTarget, ...group.items.filter((d) => d !== pickedTarget)] : [];
+
+  for (const target of targets) {
+    const siblings = group.items.filter(
+      (definition) =>
+        definition.term.toLowerCase() !== target.term.toLowerCase() &&
+        definition.definition.toLowerCase() !== target.definition.toLowerCase(),
+    );
+    const pickedSibling = random.pick(siblings);
+    const orderedSiblings = pickedSibling
+      ? [pickedSibling, ...siblings.filter((d) => d !== pickedSibling)]
+      : [];
+
+    for (const sibling of orderedSiblings) {
+      const rawStatement = falseStatementFor(target, sibling);
+      if (!rawStatement) {
+        continue;
+      }
+      const statement = ensureContext(rawStatement, group.topic);
+
+      return {
+        id: makeQuestionId('true_false', seed, `${target.term}:sibling:${difficulty}`),
+        type: 'true_false',
+        variant: 'false',
+        falseVariant: 'sibling',
+        prompt: statement,
+        statement,
+        answer: false,
+        difficulty,
+        source: { term: target.term, definition: target.definition, topic: group.topic },
+        distractor: { term: sibling.term, definition: sibling.definition },
+        topic: group.topic,
+      };
+    }
   }
 
-  const siblings = group.items.filter(
-    (definition) =>
-      definition.term.toLowerCase() !== target.term.toLowerCase() &&
-      definition.definition.toLowerCase() !== target.definition.toLowerCase(),
-  );
-  const sibling = random.pick(siblings);
-  if (!sibling) {
-    return null;
-  }
-
-  const rawStatement = falseStatementFor(target, sibling);
-  const statement = ensureContext(rawStatement, group.topic);
-
-  return {
-    id: makeQuestionId('true_false', seed, `${target.term}:sibling:${difficulty}`),
-    type: 'true_false',
-    variant: 'false',
-    falseVariant: 'sibling',
-    prompt: statement,
-    statement,
-    answer: false,
-    difficulty,
-    source: { term: target.term, definition: target.definition, topic: group.topic },
-    distractor: { term: sibling.term, definition: sibling.definition },
-    topic: group.topic,
-  };
+  return null;
 }
 
 /**
@@ -242,66 +254,87 @@ function buildSiblingQuestion(group, random, seed, difficulty = 'medium') {
  */
 function buildEntitySwapQuestion(input, group, random, seed, difficulty = 'medium') {
   const definitions = normalizeDefinitions(input).filter(isDomainDefinition);
-  const target = random.pick(group.items);
-  if (!target || !target.term) {
-    return null;
+  const pickedTarget = random.pick(group.items);
+  const targets = pickedTarget ? [pickedTarget, ...group.items.filter((d) => d !== pickedTarget)] : [];
+
+  for (const target of targets) {
+    if (!target || !target.term) {
+      continue;
+    }
+
+    const others = definitions.filter(
+      (d) =>
+        d.term &&
+        d.term.toLowerCase() !== target.term.toLowerCase() &&
+        d.topic !== group.topic &&
+        !d.definition?.toLowerCase().includes(target.term.toLowerCase()),
+    );
+    const fallback = definitions.filter(
+      (d) => d.term && d.term.toLowerCase() !== target.term.toLowerCase(),
+    );
+    const pool = others.length > 0 ? others : fallback;
+    const pickedOther = random.pick(pool);
+    const orderedPool = pickedOther ? [pickedOther, ...pool.filter((d) => d !== pickedOther)] : [];
+
+    for (const other of orderedPool) {
+      if (!other || !other.term || other.term.toLowerCase() === target.term.toLowerCase()) {
+        continue;
+      }
+      const rawStatement = falseStatementFor(target, other);
+      if (!rawStatement) {
+        continue;
+      }
+      const statement = ensureContext(rawStatement, group.topic);
+
+      return {
+        id: makeQuestionId('true_false', seed, `${target.term}:swap:${difficulty}`),
+        type: 'true_false',
+        variant: 'false',
+        falseVariant: 'sibling',
+        prompt: statement,
+        statement,
+        answer: false,
+        difficulty,
+        source: { term: target.term, definition: target.definition, topic: group.topic },
+        distractor: { term: other.term, definition: other.definition },
+        topic: group.topic,
+      };
+    }
   }
 
-  const others = definitions.filter(
-    (d) =>
-      d.term &&
-      d.term.toLowerCase() !== target.term.toLowerCase() &&
-      d.topic !== group.topic &&
-      !d.definition?.toLowerCase().includes(target.term.toLowerCase()),
-  );
-  const fallback = definitions.filter((d) => d.term && d.term.toLowerCase() !== target.term.toLowerCase());
-  const other = random.pick(others.length > 0 ? others : fallback);
-  if (!other || !other.term || other.term.toLowerCase() === target.term.toLowerCase()) {
-    return null;
-  }
-
-  const rawStatement = falseStatementFor(target, other);
-  const statement = ensureContext(rawStatement, group.topic);
-
-  return {
-    id: makeQuestionId('true_false', seed, `${target.term}:swap:${difficulty}`),
-    type: 'true_false',
-    variant: 'false',
-    falseVariant: 'sibling',
-    prompt: statement,
-    statement,
-    answer: false,
-    difficulty,
-    source: { term: target.term, definition: target.definition, topic: group.topic },
-    distractor: { term: other.term, definition: other.definition },
-    topic: group.topic,
-  };
+  return null;
 }
 
 /**
  * Legacy negation question (kept for backward compatibility with explicit tests).
  */
 function buildNegationQuestion(group, random, seed, difficulty = 'medium') {
-  const target = random.pick(group.items);
-  if (!target) {
-    return null;
+  const pickedTarget = random.pick(group.items);
+  const targets = pickedTarget ? [pickedTarget, ...group.items.filter((d) => d !== pickedTarget)] : [];
+
+  for (const target of targets) {
+    const baseStatement = statementFor(target);
+    if (!baseStatement) {
+      continue;
+    }
+    const statement = negateStatement(baseStatement);
+    if (!statement) {
+      continue;
+    }
+
+    return {
+      id: makeQuestionId('true_false', seed, `${target.term}:negation`),
+      type: 'true_false',
+      variant: 'false',
+      falseVariant: 'negation',
+      prompt: statement,
+      statement,
+      answer: false,
+      difficulty,
+      source: { term: target.term, definition: target.definition, topic: group.topic },
+      topic: group.topic,
+    };
   }
 
-  const statement = negateStatement(statementFor(target));
-  if (!statement) {
-    return null;
-  }
-
-  return {
-    id: makeQuestionId('true_false', seed, `${target.term}:negation`),
-    type: 'true_false',
-    variant: 'false',
-    falseVariant: 'negation',
-    prompt: statement,
-    statement,
-    answer: false,
-    difficulty,
-    source: { term: target.term, definition: target.definition, topic: group.topic },
-    topic: group.topic,
-  };
+  return null;
 }
