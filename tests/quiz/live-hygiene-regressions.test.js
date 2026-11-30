@@ -20,6 +20,7 @@ import {
   termWithArticle,
   withinWordLengthBand,
 } from '../../src/quiz/builders/index.js';
+import { statementFor } from '../../src/quiz/builders/statements.js';
 import { generateQuiz } from '../../src/quiz/engine/index.js';
 import { findQualityIssues } from '../../src/quiz/validation/quality.js';
 import { reconstructPdfPage } from '../../src/parsers/pdf-layout.js';
@@ -416,5 +417,43 @@ describe('live-testing extraction & hygiene regressions', () => {
         expect(q.statement).not.toMatch(/\bwhat\s+is\b|\?\s*$/iu);
       }
     }
+  });
+
+  it('rejoins split PDF ligatures without false merges and omits "The" before numbered terms', () => {
+    expect(
+      fixPdfKerning('The pro fi le 2 is monitored with viral load, ALT, and AFP.'),
+    ).toBe('The profile 2 is monitored with viral load, ALT, and AFP.');
+    expect(
+      fixPdfKerning('A de fi nition of ef fi cient of fl ine con fl ict resolution uses di ff erent su ffi cient rules.'),
+    ).toBe('A definition of efficient offline conflict resolution uses different sufficient rules.');
+    expect(fixPdfKerning('A scu ffl e in the fi le sta ff room.')).toBe(
+      'A scuffle in the file staff room.',
+    );
+    // Avoid false merges across real separate words
+    expect(fixPdfKerning('Check end of line and if loop on Wi Fi or sci fi books.')).toBe(
+      'Check end of line and if loop on Wi Fi or sci fi books.',
+    );
+
+    // Numbered labels must not get a prepended "The"
+    expect(termWithArticle('profile 2', { capitalize: true })).toBe('Profile 2');
+    expect(termWithArticle('type 1', { capitalize: true })).toBe('Type 1');
+    expect(termWithArticle('stage 3', { capitalize: true })).toBe('Stage 3');
+    expect(termWithArticle('phase 2', { capitalize: true })).toBe('Phase 2');
+    expect(termWithArticle('module 1', { capitalize: true })).toBe('Module 1');
+
+    expect(
+      statementFor({
+        term: 'profile 2',
+        definition: 'monitored with viral load, ALT, and AFP',
+      }),
+    ).toBe('Profile 2 is monitored with viral load, ALT, and AFP.');
+
+    expect(
+      statementFor({
+        term: 'profile 2',
+        definition: 'monitored with viral load, ALT, and AFP',
+        statement: 'The pro fi le 2 is monitored with viral load, ALT, and AFP.',
+      }),
+    ).toBe('Profile 2 is monitored with viral load, ALT, and AFP.');
   });
 });

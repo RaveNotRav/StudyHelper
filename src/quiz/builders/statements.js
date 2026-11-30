@@ -56,7 +56,10 @@ export function getCopula(definition) {
  * @returns {string}
  */
 export function statementFor(definition) {
-  const statement = normalizeWhitespace(definition.statement);
+  const statement = normalizeWhitespace(definition.statement).replace(
+    /^the\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*)?\s+\d+[a-z]?)\b/iu,
+    (_, label) => label.charAt(0).toUpperCase() + label.slice(1),
+  );
 
   if (
     statement &&

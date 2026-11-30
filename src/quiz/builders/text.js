@@ -407,11 +407,13 @@ export function termWithArticle(value, options = {}) {
   const firstWord = words[0].toLowerCase().replace(/[^a-z]/gu, '');
   const lastWord = words[words.length - 1].toLowerCase();
   const isGerundStart = firstWord.length > 4 && firstWord.endsWith('ing');
+  const isNumberedLabel = words.length >= 2 && /^\d+[a-z]?$/iu.test(lastWord);
   const hasArticle =
     /^(?:a|an|the)\s+/iu.test(term) ||
     /^[A-Z0-9-]{2,}$/u.test(term) ||
     isPluralTerm(term) ||
     isGerundStart ||
+    isNumberedLabel ||
     NO_ARTICLE_SUFFIX.test(lastWord) ||
     NO_ARTICLE_WORDS.has(lastWord) ||
     words.some((word) => NO_ARTICLE_WORDS.has(word.toLowerCase()));

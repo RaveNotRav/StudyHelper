@@ -123,14 +123,93 @@ const KERNING_EXCLUDED_TAIL = new Set([
   'variables', 'vector', 'view', 'was', 'when', 'will', 'with', 'work',
 ]);
 
+const LIGATURE_EXCLUDED_PREFIX = new Set(['hi', 'lo', 'sci']);
+const LIGATURE_STANDALONE_PREFIX = new Set([
+  'an', 'and', 'are', 'as', 'at', 'be', 'been', 'but', 'by', 'can', 'did', 'do',
+  'does', 'for', 'from', 'had', 'has', 'have', 'he', 'her', 'his', 'if', 'into',
+  'is', 'it', 'its', 'may', 'must', 'my', 'no', 'not', 'on', 'or', 'our', 'she',
+  'so', 'that', 'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this',
+  'those', 'to', 'up', 'was', 'we', 'were', 'when', 'where', 'which', 'while',
+  'who', 'will', 'with', 'you', 'your',
+]);
+const LIGATURE_STANDALONE_SUFFIX = new Set([
+  'about', 'after', 'and', 'are', 'as', 'at', 'be', 'been', 'before', 'between',
+  'but', 'by', 'can', 'code', 'data', 'during', 'file', 'for', 'form', 'from',
+  'had', 'has', 'have', 'in', 'into', 'is', 'line', 'list', 'may', 'mode', 'must',
+  'not', 'of', 'on', 'only', 'onto', 'or', 'over', 'page', 'part', 'room', 'step',
+  'that', 'the', 'these', 'this', 'those', 'through', 'time', 'to', 'type',
+  'under', 'was', 'were', 'when', 'where', 'which', 'while', 'who', 'will',
+  'with', 'work',
+]);
+
 /**
- * Repair single-letter PDF kerning splits such as "W rite" -> "Write".
+ * Repair PDF kerning & ligature splits such as "W rite" -> "Write",
+ * "pro fi le" -> "profile", "de fi nition" -> "definition", and "of fl ine" -> "offline".
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function fixPdfKerning(value) {
-  return String(value ?? '').replace(
+  let text = String(value ?? '');
+
+  // 1. Interior split ligatures: prefix + space + (ffi|ffl|fi|fl|ff) + space + suffix
+  text = text.replace(
+    /\b([A-Za-z]{1,12})\s+(ffi|ffl|fi|fl|ff)\s+([a-z]{1,14})\b/gu,
+    (match, prefix, lig, suffix) => {
+      const lowPrefix = prefix.toLowerCase();
+      const lowSuffix = suffix.toLowerCase();
+      if (
+        (lig === 'fi' && LIGATURE_EXCLUDED_PREFIX.has(lowPrefix)) ||
+        LIGATURE_STANDALONE_PREFIX.has(lowPrefix) ||
+        (lowPrefix === 'a' && lig !== 'ff') ||
+        (lowPrefix === 'of' && lig !== 'fl') ||
+        (lowPrefix === 'in' && lig === 'fi' && lowSuffix === 'le') ||
+        LIGATURE_STANDALONE_SUFFIX.has(lowSuffix)
+      ) {
+        return match;
+      }
+      return `${prefix}${lig}${suffix}`;
+    },
+  );
+
+  // 2. Leading split ligatures: (ffi|ffl|fi|fl|ff) + space + suffix (e.g. "fi le" -> "file")
+  text = text.replace(
+    /(?<![A-Za-z])(ffi|ffl|fi|fl|ff)\s+([a-z]{2,})\b/gu,
+    (match, lig, suffix, offset, full) => {
+      if (lig === 'fi') {
+        const before = full.slice(Math.max(0, offset - 6), offset).trim().toLowerCase();
+        const prevWord = before.split(/\s+/u).pop() ?? '';
+        if (LIGATURE_EXCLUDED_PREFIX.has(prevWord)) {
+          return match;
+        }
+      }
+      if (LIGATURE_STANDALONE_SUFFIX.has(suffix.toLowerCase())) {
+        return match;
+      }
+      return `${lig}${suffix}`;
+    },
+  );
+
+  // 3. Trailing split ligatures: prefix + space + (ffi|ffl|fi|fl|ff) (e.g. "sta ff" -> "staff")
+  text = text.replace(
+    /\b([A-Za-z]{1,12})\s+(ffi|ffl|fi|fl|ff)\b/gu,
+    (match, prefix, lig) => {
+      const lowPrefix = prefix.toLowerCase();
+      if (
+        (lig === 'fi' && LIGATURE_EXCLUDED_PREFIX.has(lowPrefix)) ||
+        LIGATURE_STANDALONE_PREFIX.has(lowPrefix) ||
+        lowPrefix === 'a' ||
+        lowPrefix === 'of' ||
+        lowPrefix === 'in'
+      ) {
+        return match;
+      }
+      return `${prefix}${lig}`;
+    },
+  );
+
+  // 4. Single uppercase-letter splits (e.g. "W rite" -> "Write")
+  return text.replace(
     /\b([B-HJ-Z])\s+([a-z]{2,})\b/gu,
     (match, letter, rest) => (KERNING_EXCLUDED_TAIL.has(rest) ? match : `${letter}${rest}`),
   );
