@@ -1,7 +1,7 @@
 # StudyHelper Goal Contract & Exit Criteria
 
 ## 1. Built-In OpenRouter AI Generation with Lightweight Deterministic Offline Fallback
-- Primary online quiz generation uses the lightweight built-in OpenRouter REST API (`nvidia/nemotron-3-ultra:free` via native `fetch` in `src/quiz/engine/openrouter.js`) configured through `.env.local` (`VITE_OPENROUTER_API_KEY`, never committed to Git), with automatic fallback to the deterministic offline engine (`generateQuiz()`) when offline, rate-limited (`429`), or on API errors.
+- Primary online quiz generation uses the lightweight built-in OpenRouter REST API (`nvidia/nemotron-3-ultra-550b-a55b:free` via native `fetch` in `src/quiz/engine/openrouter.js`) configured through `.env.local` (`VITE_OPENROUTER_API_KEY`, never committed to Git), with automatic fallback to the deterministic offline engine (`generateQuiz()`) when offline, rate-limited (`429`), or on API errors.
 - No heavy local ML/LLM runtime packages or model weights are bundled in `package.json`.
 - Mathematical parsing and problem-solving evaluation are executed using `mathjs` without ever invoking `eval()`.
 - Brand tagline `"Turn Notes Into Knowledge"` appears in `src/components/Header.jsx` and `index.html`.

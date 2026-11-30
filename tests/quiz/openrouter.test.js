@@ -108,7 +108,7 @@ describe('OpenRouter quiz generator (nvidia/nemotron-3-ultra:free)', () => {
     // Strict count cap enforced (5 returned -> 4 kept)
     expect(quiz.questions).toHaveLength(4);
     expect(quiz.engine).toBe('openrouter');
-    expect(quiz.model).toBe('nvidia/nemotron-3-ultra:free');
+    expect(quiz.model).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
 
     // Fully compatible with scoreQuiz()
     const scored = scoreQuiz(quiz.questions, ['Cache Memory', 'Pipelining', 'machine', true]);

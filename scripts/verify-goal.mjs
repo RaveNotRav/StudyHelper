@@ -83,10 +83,10 @@ assert(
 
 const openRouterSrc = await fs.readFile(path.join(root, 'src/quiz/engine/openrouter.js'), 'utf8');
 assert(
-  openRouterSrc.includes('nvidia/nemotron-3-ultra:free') &&
+  openRouterSrc.includes('nvidia/nemotron-3-ultra-550b-a55b:free') &&
     openRouterSrc.includes('https://openrouter.ai/api/v1/chat/completions'),
   'CRITERION_1_OPENROUTER_WIRING',
-  'src/quiz/engine/openrouter.js must wire nvidia/nemotron-3-ultra:free against OpenRouter REST API'
+  'src/quiz/engine/openrouter.js must wire nvidia/nemotron-3-ultra-550b-a55b:free against OpenRouter REST API'
 );
 assert(
   openRouterSrc.includes('VITE_OPENROUTER_API_KEY') && !/AQ\.[A-Za-z0-9_-]{20,}/u.test(openRouterSrc),
