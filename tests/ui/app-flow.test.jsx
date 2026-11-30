@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { AppShell } from '../../src/AppShell.jsx';
+import { INSPIRATIONAL_QUOTES } from '../../src/components/QuizGeneratingView.jsx';
 import { DB_NAME, closeDatabase, openDatabase } from '../../src/db/schema.js';
 import { listDocuments } from '../../src/db/documents.js';
 import { listQuizResults } from '../../src/db/quizzes.js';
@@ -480,7 +481,19 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     fireEvent.change(customInput, { target: { value: '2' } });
 
     fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
-    expect(await screen.findByRole('button', { name: /Generating with AI.../i })).toBeDisabled();
+
+    // Dedicated waiting screen appears immediately with centered spinner + inspirational quote
+    expect(INSPIRATIONAL_QUOTES).toHaveLength(20);
+    expect(screen.queryByRole('dialog', { name: /Configure Quiz/i })).not.toBeInTheDocument();
+    expect(await screen.findByTestId('quiz-generating-view')).toBeInTheDocument();
+    expect(screen.getByTestId('quiz-generating-spinner')).toBeInTheDocument();
+    expect(screen.getByText(/Crafting your quiz questions.../i)).toBeInTheDocument();
+    expect(screen.getByText(/Powered by AI/i)).toBeInTheDocument();
+
+    const quoteRegion = screen.getByRole('status');
+    expect(
+      INSPIRATIONAL_QUOTES.some((q) => quoteRegion.textContent?.includes(q.text)),
+    ).toBe(true);
 
     resolveFetch({
       ok: true,

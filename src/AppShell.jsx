@@ -16,6 +16,7 @@ import { Header } from './components/Header.jsx';
 import { LibraryView } from './components/LibraryView.jsx';
 import { ANNOTATION_STORAGE_PREFIX, DocumentViewer } from './components/DocumentViewer.jsx';
 import { QuizConfigModal } from './components/QuizConfigModal.jsx';
+import { QuizGeneratingView } from './components/QuizGeneratingView.jsx';
 import { QuizRunner } from './components/QuizRunner.jsx';
 import { ResultsView } from './components/ResultsView.jsx';
 import { HistoryView } from './components/HistoryView.jsx';
@@ -34,6 +35,7 @@ export function AppShell() {
   const [configDocIds, setConfigDocIds] = useState([]);
   const [configOpen, setConfigOpen] = useState(false);
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
+  const [generatingMeta, setGeneratingMeta] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const [activeQuiz, setActiveQuiz] = useState(null);
@@ -187,64 +189,76 @@ export function AppShell() {
     };
 
     let generated = null;
+    const docTitle = selectedDocs.map((d) => d.title).join(' + ');
     const apiKey = getConfiguredOpenRouterKey();
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    const useAI = Boolean(apiKey && isOnline && combinedText);
 
-    if (apiKey && isOnline && combinedText) {
-      setGeneratingQuiz(true);
-      try {
-        const aiQuiz = await generateQuizWithOpenRouter(combinedText, {
-          apiKey,
-          mode,
-          count,
-          difficulty,
-          hasMath: selectedDocs.some((d) => d.hasMath),
-        });
-        if (aiQuiz.questions.length >= count) {
-          generated = aiQuiz;
-        } else if (aiQuiz.questions.length > 0) {
-          const local = buildDeterministicFallback();
-          const seen = new Set(aiQuiz.questions.map((q) => q.prompt.trim().toLowerCase()));
-          const merged = [...aiQuiz.questions];
-          for (const q of local.questions) {
-            if (merged.length >= count) break;
-            const key = q.prompt.trim().toLowerCase();
-            if (!seen.has(key)) {
-              seen.add(key);
-              merged.push(q);
-            }
-          }
-          generated = { ...aiQuiz, questions: merged, totalValidQuestions: merged.length };
-        }
-      } catch {
-        // Offline, rate-limited (429), or API error -> fall back cleanly to deterministic engine
-      } finally {
-        setGeneratingQuiz(false);
-      }
-    }
-
-    if (!generated) {
-      generated = buildDeterministicFallback();
-    }
-
-    if (generated.questions.length > count) {
-      generated = {
-        ...generated,
-        questions: generated.questions.slice(0, count),
-        requestedCount: count,
-        totalValidQuestions: count,
-      };
-    }
-
-    setActiveQuiz({
-      ...generated,
-      docIds: selectedDocs.map((d) => d.id),
-      docTitle: selectedDocs.map((d) => d.title).join(' + '),
-    });
-    setAnswers({});
-    setScoredResult(null);
     setConfigOpen(false);
-    setActiveView('quiz');
+    setGeneratingQuiz(true);
+    setGeneratingMeta({ usingAI: useAI, count, difficulty, docTitle });
+    setActiveView('generating');
+
+    try {
+      if (useAI) {
+        try {
+          const aiQuiz = await generateQuizWithOpenRouter(combinedText, {
+            apiKey,
+            mode,
+            count,
+            difficulty,
+            hasMath: selectedDocs.some((d) => d.hasMath),
+          });
+          if (aiQuiz.questions.length >= count) {
+            generated = aiQuiz;
+          } else if (aiQuiz.questions.length > 0) {
+            const local = buildDeterministicFallback();
+            const seen = new Set(aiQuiz.questions.map((q) => q.prompt.trim().toLowerCase()));
+            const merged = [...aiQuiz.questions];
+            for (const q of local.questions) {
+              if (merged.length >= count) break;
+              const key = q.prompt.trim().toLowerCase();
+              if (!seen.has(key)) {
+                seen.add(key);
+                merged.push(q);
+              }
+            }
+            generated = { ...aiQuiz, questions: merged, totalValidQuestions: merged.length };
+          }
+        } catch {
+          // Offline, rate-limited (429), or API error -> fall back cleanly to deterministic engine
+          setGeneratingMeta((prev) => (prev ? { ...prev, usingAI: false } : prev));
+        }
+      } else {
+        // Yield briefly so the waiting screen paints smoothly before synchronous offline generation
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+
+      if (!generated) {
+        generated = buildDeterministicFallback();
+      }
+
+      if (generated.questions.length > count) {
+        generated = {
+          ...generated,
+          questions: generated.questions.slice(0, count),
+          requestedCount: count,
+          totalValidQuestions: count,
+        };
+      }
+
+      setActiveQuiz({
+        ...generated,
+        docIds: selectedDocs.map((d) => d.id),
+        docTitle,
+      });
+      setAnswers({});
+      setScoredResult(null);
+      setActiveView('quiz');
+    } finally {
+      setGeneratingQuiz(false);
+      setGeneratingMeta(null);
+    }
   };
 
   const handleAnswerChange = (questionId, value) => {
@@ -311,6 +325,15 @@ export function AppShell() {
             document={readerDocument}
             onBackToLibrary={() => setActiveView('library')}
             onStartQuiz={(id) => openConfigForIds([id])}
+          />
+        )}
+
+        {activeView === 'generating' && (
+          <QuizGeneratingView
+            usingAI={Boolean(generatingMeta?.usingAI)}
+            count={generatingMeta?.count ?? 30}
+            difficulty={generatingMeta?.difficulty ?? 'medium'}
+            docTitle={generatingMeta?.docTitle ?? ''}
           />
         )}
 
