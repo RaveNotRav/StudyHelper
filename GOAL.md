@@ -1,9 +1,10 @@
 # StudyHelper Goal Contract & Exit Criteria
 
-## 1. Lightweight & Purely Deterministic (No AI/ML Bloat)
-- The entire quiz engine, extraction, generation, and scoring pipelines remain 100% deterministic, rule-based, and offline.
-- No Large Language Models (LLMs), machine learning models, or external neural network weights are bundled or called.
+## 1. Built-In OpenRouter AI Generation with Lightweight Deterministic Offline Fallback
+- Primary online quiz generation uses the lightweight built-in OpenRouter REST API (`nvidia/nemotron-3-ultra:free` via native `fetch` in `src/quiz/engine/openrouter.js`) configured through `.env.local` (`VITE_OPENROUTER_API_KEY`, never committed to Git), with automatic fallback to the deterministic offline engine (`generateQuiz()`) when offline, rate-limited (`429`), or on API errors.
+- No heavy local ML/LLM runtime packages or model weights are bundled in `package.json`.
 - Mathematical parsing and problem-solving evaluation are executed using `mathjs` without ever invoking `eval()`.
+- Brand tagline `"Turn Notes Into Knowledge"` appears in `src/components/Header.jsx` and `index.html`.
 
 ## 2. Exact Volume (30 Questions) & Always-Mixed Distribution
 - For every real lesson document in `tests/fixtures/real/`, calling `generateQuiz(doc, { count: 30, mode: 'mixed', difficulty })` produces **exactly 30 valid questions** across all three difficulty levels (`easy`, `medium`, `hard`).

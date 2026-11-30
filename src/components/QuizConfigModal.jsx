@@ -21,10 +21,11 @@ const MAX_PREVIEW_CACHE = 30;
  *   open: boolean,
  *   selectedDocuments: Array<object>,
  *   onClose: () => void,
- *   onGenerate: (config: { difficulty: 'easy' | 'medium' | 'hard', count: number, mode: string, previewFallback?: object | null }) => void
+ *   onGenerate: (config: { difficulty: 'easy' | 'medium' | 'hard', count: number, mode: string, previewFallback?: object | null }) => void | Promise<void>,
+ *   generating?: boolean
  * }} props
  */
-export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }) {
+export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate, generating = false }) {
   const [difficulty, setDifficulty] = useState('medium');
   const [count, setCount] = useState(30);
   const [mode, setMode] = useState('mixed');
@@ -237,13 +238,13 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.25rem' }}>
-          <button type="button" className="neu-btn" onClick={onClose}>
+          <button type="button" className="neu-btn" disabled={generating} onClick={onClose}>
             Cancel
           </button>
           <button
             type="button"
             className="neu-btn neu-btn-primary"
-            disabled={availableCount === 0}
+            disabled={availableCount === 0 || generating}
             onClick={() =>
               onGenerate({
                 difficulty,
@@ -254,7 +255,7 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
             }
           >
             <Play size={16} />
-            Generate Quiz
+            {generating ? 'Generating with AI...' : 'Generate Quiz'}
           </button>
         </div>
       </div>

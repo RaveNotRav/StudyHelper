@@ -5,7 +5,11 @@ import { listQuizResults, saveQuizResult } from './db/quizzes.js';
 import { createDocumentId } from './lib/ids.js';
 import { parseFile } from './parsers/index.js';
 import { extensionOf, baseName } from './parsers/common.js';
-import { generateQuiz } from './quiz/engine/index.js';
+import {
+  generateQuiz,
+  generateQuizWithOpenRouter,
+  getConfiguredOpenRouterKey,
+} from './quiz/engine/index.js';
 import { detectQuantitativeLesson } from './quiz/extraction/index.js';
 import { scoreQuiz } from './quiz/scoring/index.js';
 import { Header } from './components/Header.jsx';
@@ -29,6 +33,7 @@ export function AppShell() {
   const [readerDocId, setReaderDocId] = useState(null);
   const [configDocIds, setConfigDocIds] = useState([]);
   const [configOpen, setConfigOpen] = useState(false);
+  const [generatingQuiz, setGeneratingQuiz] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const [activeQuiz, setActiveQuiz] = useState(null);
@@ -128,7 +133,7 @@ export function AppShell() {
     setConfigOpen(true);
   };
 
-  const handleGenerateQuiz = ({ difficulty, count, mode, previewFallback = null }) => {
+  const handleGenerateQuiz = async ({ difficulty, count, mode, previewFallback = null }) => {
     const selectedDocs = documents.filter((d) => configDocIds.includes(d.id));
     if (selectedDocs.length === 0) return;
 
@@ -140,42 +145,86 @@ export function AppShell() {
     const quizInput =
       selectedDocs.length === 1 ? selectedDocs[0] : { parsedText: combinedText };
 
-    let generated = generateQuiz(quizInput, {
-      mode,
-      count,
-      difficulty,
-      seed: Date.now(),
-      strictCoreMixed: mode === 'mixed',
-      singleWordOnly: mode === 'mixed' || mode === 'identification',
-    });
+    const buildDeterministicFallback = () => {
+      let local = generateQuiz(quizInput, {
+        mode,
+        count,
+        difficulty,
+        seed: Date.now(),
+        strictCoreMixed: mode === 'mixed',
+        singleWordOnly: mode === 'mixed' || mode === 'identification',
+      });
 
-    if (generated.questions.length < count) {
-      const canReuseExactPreview =
-        previewFallback &&
-        previewFallback.mode === mode &&
-        previewFallback.difficulty === difficulty &&
-        Array.isArray(previewFallback.questions) &&
-        (previewFallback.questions.length === count ||
-          (mode !== 'mixed' && previewFallback.questions.length >= count));
+      if (local.questions.length < count) {
+        const canReuseExactPreview =
+          previewFallback &&
+          previewFallback.mode === mode &&
+          previewFallback.difficulty === difficulty &&
+          Array.isArray(previewFallback.questions) &&
+          (previewFallback.questions.length === count ||
+            (mode !== 'mixed' && previewFallback.questions.length >= count));
 
-      const fallback = canReuseExactPreview
-        ? {
-            ...previewFallback,
-            questions: previewFallback.questions.slice(0, count),
-            requestedCount: count,
-            totalValidQuestions: Math.min(previewFallback.questions.length, count),
-          }
-        : generateQuiz(quizInput, {
-            mode,
-            count,
-            difficulty,
-            seed: 1,
-            strictCoreMixed: mode === 'mixed',
-            singleWordOnly: mode === 'mixed' || mode === 'identification',
-          });
-      if (fallback.questions.length >= generated.questions.length) {
-        generated = fallback;
+        const fallback = canReuseExactPreview
+          ? {
+              ...previewFallback,
+              questions: previewFallback.questions.slice(0, count),
+              requestedCount: count,
+              totalValidQuestions: Math.min(previewFallback.questions.length, count),
+            }
+          : generateQuiz(quizInput, {
+              mode,
+              count,
+              difficulty,
+              seed: 1,
+              strictCoreMixed: mode === 'mixed',
+              singleWordOnly: mode === 'mixed' || mode === 'identification',
+            });
+        if (fallback.questions.length >= local.questions.length) {
+          local = fallback;
+        }
       }
+      return local;
+    };
+
+    let generated = null;
+    const apiKey = getConfiguredOpenRouterKey();
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+
+    if (apiKey && isOnline && combinedText) {
+      setGeneratingQuiz(true);
+      try {
+        const aiQuiz = await generateQuizWithOpenRouter(combinedText, {
+          apiKey,
+          mode,
+          count,
+          difficulty,
+          hasMath: selectedDocs.some((d) => d.hasMath),
+        });
+        if (aiQuiz.questions.length >= count) {
+          generated = aiQuiz;
+        } else if (aiQuiz.questions.length > 0) {
+          const local = buildDeterministicFallback();
+          const seen = new Set(aiQuiz.questions.map((q) => q.prompt.trim().toLowerCase()));
+          const merged = [...aiQuiz.questions];
+          for (const q of local.questions) {
+            if (merged.length >= count) break;
+            const key = q.prompt.trim().toLowerCase();
+            if (!seen.has(key)) {
+              seen.add(key);
+              merged.push(q);
+            }
+          }
+          generated = { ...aiQuiz, questions: merged, totalValidQuestions: merged.length };
+        }
+      } catch {
+        // Offline, rate-limited (429), or API error -> fall back cleanly to deterministic engine
+      } finally {
+        setGeneratingQuiz(false);
+      }
+    }
+
+    if (!generated) {
+      generated = buildDeterministicFallback();
     }
 
     if (generated.questions.length > count) {
@@ -302,6 +351,7 @@ export function AppShell() {
         selectedDocuments={configDocuments}
         onClose={() => setConfigOpen(false)}
         onGenerate={handleGenerateQuiz}
+        generating={generatingQuiz}
       />
     </div>
   );

@@ -47,9 +47,9 @@ console.log('STARTING AUTOMATED VERIFICATION: STUDYHELPER GOAL CONTRACT');
 console.log('='.repeat(70));
 
 // ---------------------------------------------------------------------------
-// Criterion 1: Lightweight & Purely Deterministic (No AI/ML Bloat)
+// Criterion 1: Built-In OpenRouter AI + Lightweight Deterministic Fallback
 // ---------------------------------------------------------------------------
-console.log('\n[Gate 1] Checking Lightweight & Deterministic Architecture...');
+console.log('\n[Gate 1] Checking Lightweight Architecture, OpenRouter Wiring & Branding...');
 const pkgRaw = await fs.readFile(path.join(root, 'package.json'), 'utf8');
 const pkg = JSON.parse(pkgRaw);
 const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
@@ -73,6 +73,33 @@ for (const dep of Object.keys(allDeps)) {
   assert(!isForbidden, 'CRITERION_1_NO_AI_PACKAGES', `Forbidden AI/ML dependency detected: ${dep}`);
 }
 assert(Boolean(allDeps.mathjs), 'CRITERION_1_MATHJS_INSTALLED', 'mathjs must be installed for deterministic calculations');
+
+const headerSrc = await fs.readFile(path.join(root, 'src/components/Header.jsx'), 'utf8');
+assert(
+  headerSrc.includes('Turn Notes Into Knowledge'),
+  'CRITERION_1_BRAND_TAGLINE',
+  'Header.jsx must render the "Turn Notes Into Knowledge" brand tagline'
+);
+
+const openRouterSrc = await fs.readFile(path.join(root, 'src/quiz/engine/openrouter.js'), 'utf8');
+assert(
+  openRouterSrc.includes('nvidia/nemotron-3-ultra:free') &&
+    openRouterSrc.includes('https://openrouter.ai/api/v1/chat/completions'),
+  'CRITERION_1_OPENROUTER_WIRING',
+  'src/quiz/engine/openrouter.js must wire nvidia/nemotron-3-ultra:free against OpenRouter REST API'
+);
+assert(
+  openRouterSrc.includes('VITE_OPENROUTER_API_KEY') && !/AQ\.[A-Za-z0-9_-]{20,}/u.test(openRouterSrc),
+  'CRITERION_1_NO_HARDCODED_KEY',
+  'OpenRouter API key must be read from VITE_OPENROUTER_API_KEY and never hardcoded in src/'
+);
+
+const gitignoreSrc = await fs.readFile(path.join(root, '.gitignore'), 'utf8');
+assert(
+  /^\.env\.local$/mu.test(gitignoreSrc),
+  'CRITERION_1_ENV_LOCAL_IGNORED',
+  '.env.local must be listed in .gitignore'
+);
 
 // Check no eval() in src/
 async function scanNoEval(dir) {

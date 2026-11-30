@@ -56,7 +56,7 @@ export function Header({
             StudyHelper
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-            Offline Personal Learning Suite
+            Turn Notes Into Knowledge
           </div>
         </div>
         <span className="neu-badge neu-badge-blue" style={{ marginLeft: '0.5rem' }}>

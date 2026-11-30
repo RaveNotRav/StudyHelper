@@ -2,7 +2,7 @@
 
 import 'fake-indexeddb/auto';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { AppShell } from '../../src/AppShell.jsx';
@@ -50,8 +50,12 @@ function deleteDatabase() {
 }
 
 describe('AppShell UI & IndexedDB integration flow', () => {
+  const originalFetch = globalThis.fetch;
+
   beforeEach(async () => {
     configure({ asyncUtilTimeout: 6000 });
+    // Default jsdom UI tests run offline so they exercise deterministic fallback without live API calls
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline test environment'));
     cleanup();
     HTMLCanvasElement.prototype.getContext = () => null;
     closeDatabase();
@@ -59,6 +63,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
   });
 
   afterEach(async () => {
+    globalThis.fetch = originalFetch;
     cleanup();
     closeDatabase();
     await deleteDatabase();
@@ -69,7 +74,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
 
     // Verify header and empty library
     expect(screen.getByText('StudyHelper')).toBeInTheDocument();
-    expect(screen.getByText('Offline Personal Learning Suite')).toBeInTheDocument();
+    expect(screen.getByText('Turn Notes Into Knowledge')).toBeInTheDocument();
     expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
 
     // Toggle theme
@@ -445,5 +450,82 @@ describe('AppShell UI & IndexedDB integration flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
     expect(await screen.findByText(/Question 1 of 5/i)).toBeInTheDocument();
+  }, 30000);
+
+  it('uses built-in OpenRouter AI when online and falls back seamlessly on 429 rate-limit', async () => {
+    let resolveFetch;
+    globalThis.fetch = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    render(<AppShell />);
+    expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+    const notes = [
+      'Computer Architecture',
+      'Cache Memory stores frequently accessed instructions near the processor.',
+      'Pipelining overlaps instruction stages to improve processor throughput.',
+      'Registers are ultra-fast storage locations inside the processor core.',
+    ].join('\n');
+    const file = new File([notes], 'AI_Arch_Notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByTestId('file-upload-input'), { target: { files: [file] } });
+    expect(await screen.findByText('AI_Arch_Notes')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Quiz/i }));
+    expect(screen.getByRole('dialog', { name: /Configure Quiz/i })).toBeInTheDocument();
+    const customInput = screen.getByLabelText('Custom');
+    fireEvent.change(customInput, { target: { value: '2' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    expect(await screen.findByRole('button', { name: /Generating with AI.../i })).toBeDisabled();
+
+    resolveFetch({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                questions: [
+                  {
+                    type: 'true_false',
+                    prompt: 'Cache Memory stores frequently accessed instructions close to the processor.',
+                    answer: true,
+                    topic: 'Computer Architecture',
+                  },
+                  {
+                    type: 'identification',
+                    prompt: 'What technique overlaps multiple instruction stages to boost throughput?',
+                    answer: 'Pipelining',
+                    topic: 'Computer Architecture',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    expect(await screen.findByText(/Question 1 of 2/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Cache Memory stores frequently accessed instructions close to the processor/i),
+    ).toBeInTheDocument();
+
+    // Now simulate 429 rate limit -> must fall back automatically to deterministic quiz
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: 'rate limited' }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Exit Quiz/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Start Quiz/i }));
+    fireEvent.change(screen.getByLabelText('Custom'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
+    expect(await screen.findByText(/Question 1 of 2/i)).toBeInTheDocument();
   }, 30000);
 });
