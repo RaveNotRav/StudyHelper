@@ -94,6 +94,12 @@ export const BLOCKED_TERMS = new Set([
 const BLOCKED_TERM_START =
   /^(?:a|an|the|this|that|these|those|it|its|they|them|their|we|our|you|your|he|she|there|here|what|who|whom|whose|which|when|where|why|how|if|when|because|although|though|while|since|after|before|during|once|later|then|now|today|first|second|third|finally|however|therefore|thus|hence|meanwhile|generally|often|usually|typically|some|many|most|all|each|every|only|just|also|such|whenever|wherever|as|at|by|for|from|in|into|of|on|onto|over|under|with|within|without|about|between|among|through|to)\b/iu;
 
+export const ACTION_VERB_START =
+  /^(?:adds|controls|balances|prevents|reduces|improves|increases|decreases|uses|creates|allows|provides|handles|manages|enables|supports|ensures|learns|causes|shows|defines|describes|requires|produces|performs|stores|connects|helps|keeps|makes|takes|gives|sets|fits|penalizes|minimizes|maximizes|shrinks|avoids|applies|checks|tracks|captures|separates|combines|evaluates|organizes|contains|includes|depends|relies|focuses|involves)\b/iu;
+
+export const MATH_SYMBOL_FRAGMENT =
+  /[=^_*+<>/\\]|^[a-z]\s+[a-z0-9]$/iu;
+
 const BLOCKED_TERM_WORD =
   /\b(?:is|are|was|were|be|been|being|has|have|had|do|does|did|can|could|may|might|must|shall|should|will|would|include|includes|included|contain|contains|consist|consists|define|defines|describe|describes|show|shows|represent|represents|provide|provides|require|requires|ensure|ensures|mean|means|make|makes|allow|allows|help|helps|serve|serves|refer|refers|depend|depends|involve|involves|entail|entails|comprise|comprises|who|whom|whose|which|that|where|when|why|how|because|although|though|if|usually|typically|often)\b/iu;
 
@@ -238,6 +244,12 @@ function isValidTerm(term) {
     return false;
   }
   if (BLOCKED_TERM_START.test(term)) {
+    return false;
+  }
+  if (ACTION_VERB_START.test(term)) {
+    return false;
+  }
+  if (MATH_SYMBOL_FRAGMENT.test(term)) {
     return false;
   }
   if (BLOCKED_TERM_WORD.test(term)) {

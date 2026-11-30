@@ -1,7 +1,9 @@
 import {
+  ACTION_VERB_START,
   BLOCKED_TERMS,
   BOILERPLATE_TERM,
   IMPERATIVE_EXERCISE_START,
+  MATH_SYMBOL_FRAGMENT,
   parseDefinition,
   PSEUDOCODE_MARKER,
   SCRIPTURE_CITATION,
@@ -72,7 +74,7 @@ function isUsefulFact(unit) {
   ) {
     return false;
   }
-  if (/=>|^[{}[\]();=<>]+$/u.test(text)) {
+  if (/=>|^[{}[\]();=<>]+$/u.test(text) || /(?:^|\s)[a-z]\^\s*[a-z0-9]?\b/iu.test(text)) {
     return false;
   }
   if (/https?:|www\./iu.test(text)) {
@@ -220,6 +222,8 @@ export function synthesizeConceptDefinitions(facts, enumerations = []) {
       term.length < 2 ||
       term.length > 60 ||
       BLOCKED_TERMS.has(term.toLowerCase()) ||
+      ACTION_VERB_START.test(term) ||
+      MATH_SYMBOL_FRAGMENT.test(term) ||
       SYNTH_BLOCKED_SUBJECT.test(term) ||
       BOILERPLATE_TERM.test(term) ||
       defWords.length < 3 ||

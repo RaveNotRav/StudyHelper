@@ -332,6 +332,9 @@ function titleCaseTopic(value) {
     .join(' ');
 }
 
+const TOPIC_VERB_OR_PREP_START =
+  /^(?:adds|controls|balances|prevents|reduces|improves|increases|decreases|uses|creates|allows|provides|handles|manages|enables|supports|ensures|learns|causes|shows|defines|describes|requires|produces|performs|stores|connects|helps|keeps|makes|takes|gives|sets|fits|penalizes|minimizes|maximizes|shrinks|avoids|applies|checks|tracks|captures|separates|combines|evaluates|organizes|contains|includes|depends|relies|focuses|involves|during|when|while|where|after|before|because|since|although|though|if|unless|until|without|within|through|between|among|into|onto|upon|under|over|about|toward|towards|against|despite|throughout)\s+/iu;
+
 /**
  * Normalize a section heading into a display topic and discard structural labels.
  *
@@ -366,6 +369,8 @@ export function cleanTopic(value) {
     alphaCount < 2 ||
     /^\d+(?:\s*[-–—]\s*\d+)?%?/u.test(topic) ||
     /:[^:\n]*,/u.test(topic) ||
+    /[=^_*+<>\\]/u.test(topic) ||
+    TOPIC_VERB_OR_PREP_START.test(topic) ||
     NON_TOPICS.has(lower) ||
     /^slide\s*\d+/iu.test(lower) ||
     /^(?:it|this|that|these|those|they|we|you)\s+(?:is|are|was|were|can|will|has|have)\b/iu.test(
@@ -495,7 +500,7 @@ export function isLikelyHeading(text) {
   if (words.length === 0) {
     return true;
   }
-  if (/[.!?]$/u.test(text)) {
+  if (/[.!?]$/u.test(text) || TOPIC_VERB_OR_PREP_START.test(text)) {
     return false;
   }
   if (words.length <= 4) {

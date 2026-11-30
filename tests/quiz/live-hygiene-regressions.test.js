@@ -456,4 +456,71 @@ describe('live-testing extraction & hygiene regressions', () => {
       }),
     ).toBe('Profile 2 is monitored with viral load, ALT, and AFP.');
   });
+
+  it('rejects verb-led action terms, math-symbol fragments, and verb/preposition bullet topics in ML slides', () => {
+    expect(
+      parseDefinition(
+        'Adds a Penalty: term to the loss function to discourage overly large model parameters.',
+      ),
+    ).toBeNull();
+    expect(
+      parseDefinition(
+        'Controls Complexity: Balances fitting the training data with keeping the model simple.',
+      ),
+    ).toBeNull();
+    expect(
+      parseDefinition('y^ i is a combination of both L1 as well as L2 regularization.'),
+    ).toBeNull();
+
+    expect(cleanTopic('Learns noise as patterns')).toBe('');
+    expect(cleanTopic('Controls complexity')).toBe('');
+    expect(cleanTopic('During underfitting')).toBe('');
+    expect(cleanTopic('Regularization Techniques')).toBe('Regularization Techniques');
+
+    const mlSlides = [
+      'Regularization Techniques',
+      'Learns noise as patterns',
+      'During underfitting',
+      'Adds a Penalty: term to the loss function to discourage overly large model parameters.',
+      'Controls Complexity: Balances fitting the training data with keeping the model simple.',
+      'y^ i is a combination of both L1 as well as L2 regularization.',
+      'Regularization is a technique that adds a penalty term to the loss function to prevent overfitting.',
+      'Overfitting is a modeling error where a model memorizes training noise and generalizes poorly.',
+      'Underfitting is a modeling error where a model is too simple to capture underlying data trends.',
+      'Lasso is a regularization method that applies an L1 penalty to drive irrelevant weights to zero.',
+      'Ridge is a regularization method that applies an L2 squared penalty to shrink model coefficients.',
+      'Dropout is a neural network technique that randomly disables neurons during training iterations.',
+      'Hyperparameter is an external configuration value chosen prior to model parameter training.',
+    ].join('\n');
+
+    const quiz = generateQuiz(mlSlides, {
+      mode: 'mixed',
+      count: 20,
+      difficulty: 'medium',
+      seed: 1,
+      strictCoreMixed: true,
+    });
+    expect(quiz.questions.length).toBeGreaterThan(0);
+
+    const blockedAnswers = new Set([
+      'adds',
+      'controls',
+      'adds a penalty',
+      'controls complexity',
+      'y^ i',
+    ]);
+
+    for (const q of quiz.questions) {
+      const answerLower = String(q.answer ?? '').trim().toLowerCase();
+      expect(blockedAnswers.has(answerLower)).toBe(false);
+      expect(q.prompt).not.toMatch(/\by\^\s*i\b/iu);
+      expect(q.prompt).not.toContain('Learns noise as patterns');
+      expect(q.prompt).not.toContain('During underfitting');
+      expect(String(q.topic ?? '')).not.toBe('Learns noise as patterns');
+      expect(String(q.topic ?? '')).not.toBe('During underfitting');
+      expect(String(q.source?.term ?? '').toLowerCase()).not.toBe('adds a penalty');
+      expect(String(q.source?.term ?? '').toLowerCase()).not.toBe('controls complexity');
+      expect(String(q.source?.term ?? '').toLowerCase()).not.toBe('y^ i');
+    }
+  });
 });
