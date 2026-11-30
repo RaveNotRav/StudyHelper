@@ -1,10 +1,11 @@
 /**
  * Lightweight built-in OpenRouter REST quiz generator (native fetch, zero SDK bloat).
- * Uses `nvidia/nemotron-3-ultra:free` and outputs the exact schema expected by
- * QuizRunner.jsx and scoreQuiz(), with strict count and grounding enforcement.
+ * Uses `nvidia/nemotron-3-ultra-550b-a55b:free` and outputs the exact schema expected by
+ * QuizRunner.jsx and scoreQuiz(), with strict count, quality, and grounding enforcement.
  */
 
-import { detectQuantitativeLesson } from '../extraction/index.js';
+import { ACTION_VERB_START, BLOCKED_TERMS, MATH_SYMBOL_FRAGMENT } from '../extraction/definitions.js';
+import { detectQuantitativeLesson, fixPdfKerning } from '../extraction/index.js';
 
 export const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const OPENROUTER_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
@@ -19,6 +20,15 @@ const ALLOWED_TYPES = new Set([
 
 const MAX_LESSON_CHARS = 28000;
 const REQUEST_TIMEOUT_MS = 45000;
+
+const VAGUE_PROMPT_PATTERN =
+  /^(?:which\s+of\s+the\s+following(?:\s+(?:statements?|options?|choices?))?\s+(?:is|are)\s+(?:true|false|correct|incorrect|accurate|inaccurate)(?:\s+about\s+(?:it|this|that|them))?\s*\??$|what\s+(?:is|are)\s+(?:it|this|that|they|these|those)\s*\??$)/iu;
+
+const DIFFICULTY_GUIDANCE = {
+  easy: 'Direct conceptual recall of explicitly stated definitions, terms, and core facts.',
+  medium: 'Application, purpose, relationships, and how mechanisms work.',
+  hard: 'Nuanced comparisons, edge cases, and multi-step reasoning grounded in the notes.',
+};
 
 /**
  * Read the Vite-injected OpenRouter API key without failing in plain Node ESM.
@@ -103,20 +113,23 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
     if (type === 'problem_solving' && !hasMath) continue;
     if (mode !== 'mixed' && rawType && rawType !== mode) continue;
 
-    let prompt = String(item.prompt || item.statement || '')
-      .replace(/<think>[\s\S]*?<\/think>/giu, '')
-      .replace(/\s+/gu, ' ')
-      .trim();
+    let prompt = fixPdfKerning(
+      String(item.prompt || item.statement || '')
+        .replace(/<think>[\s\S]*?<\/think>/giu, '')
+        .replace(/\s+/gu, ' ')
+        .trim(),
+    );
     if (!prompt || prompt.split(/\s+/u).length < 5) continue;
+    if (VAGUE_PROMPT_PATTERN.test(prompt)) continue;
 
     const promptKey = prompt.toLowerCase();
     if (seenPrompts.has(promptKey)) continue;
 
-    const topic = String(item.topic || item.source?.topic || 'General').trim() || 'General';
-    const sourceStatement = String(
-      item.source?.statement || item.sourceQuote || item.statement || '',
-    ).trim();
-    const sourceSpan = String(item.sourceSpan || `Topic: ${topic}`).trim();
+    const topic = fixPdfKerning(String(item.topic || item.source?.topic || 'General').trim()) || 'General';
+    const sourceStatement = fixPdfKerning(
+      String(item.source?.statement || item.sourceQuote || item.statement || '').trim(),
+    );
+    const sourceSpan = fixPdfKerning(String(item.sourceSpan || `Topic: ${topic}`).trim());
     const base = {
       id: `ai_${type}_${normalized.length + 1}`,
       type,
@@ -125,8 +138,8 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
       topic,
       sourceSpan,
       source: {
-        term: String(item.source?.term || '').trim(),
-        definition: String(item.source?.definition || '').trim(),
+        term: fixPdfKerning(String(item.source?.term || '').trim()),
+        definition: fixPdfKerning(String(item.source?.definition || '').trim()),
         statement: sourceStatement,
         formula: String(item.source?.formula || item.formula || '').trim(),
         topic,
@@ -138,7 +151,7 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
       if (!Array.isArray(rawChoices)) continue;
       const choices = rawChoices
         .map((c) => (typeof c === 'object' && c !== null ? String(c.text ?? c.value ?? '') : String(c ?? '')))
-        .map((c) => c.replace(/\s+/gu, ' ').trim())
+        .map((c) => fixPdfKerning(c.replace(/\s+/gu, ' ').trim()))
         .filter(Boolean);
       const uniqueChoices = [];
       const seenChoice = new Set();
@@ -151,7 +164,10 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
       }
       if (uniqueChoices.length !== 4) continue;
 
-      const rawAns = String(item.answer ?? '').replace(/\s+/gu, ' ').trim();
+      const wordCounts = uniqueChoices.map((c) => c.split(/\s+/u).length);
+      if (Math.min(...wordCounts) === 1 && Math.max(...wordCounts) >= 10) continue;
+
+      const rawAns = fixPdfKerning(String(item.answer ?? '').replace(/\s+/gu, ' ').trim());
       const matchedChoice = uniqueChoices.find((c) => c.toLowerCase() === rawAns.toLowerCase());
       if (!matchedChoice) continue;
 
@@ -188,11 +204,11 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
     if (type === 'fill_in_blank') {
       prompt = prompt.replace(/_{3,}/gu, '_____');
       if (!prompt.includes('_____')) continue;
-      const ans = String(item.answer ?? '').replace(/[.;,!?]+$/u, '').trim();
+      const ans = fixPdfKerning(String(item.answer ?? '').replace(/[.;,!?]+$/u, '').trim());
       if (!ans || prompt.toLowerCase().includes(ans.toLowerCase())) continue;
 
       const aliases = Array.isArray(item.acceptedAnswers)
-        ? item.acceptedAnswers.map((a) => String(a ?? '').trim()).filter(Boolean)
+        ? item.acceptedAnswers.map((a) => fixPdfKerning(String(a ?? '').trim())).filter(Boolean)
         : [];
       const acceptedAnswers = [...new Set([ans, ...aliases])];
 
@@ -207,10 +223,18 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
     }
 
     if (type === 'identification') {
-      const ans = String(item.answer ?? '').replace(/[.;,!?]+$/u, '').trim();
-      if (!ans || prompt.toLowerCase().includes(ans.toLowerCase())) continue;
+      const ans = fixPdfKerning(String(item.answer ?? '').replace(/[.;,!?]+$/u, '').trim());
+      if (
+        !ans ||
+        BLOCKED_TERMS.has(ans.toLowerCase()) ||
+        ACTION_VERB_START.test(ans) ||
+        MATH_SYMBOL_FRAGMENT.test(ans) ||
+        prompt.toLowerCase().includes(ans.toLowerCase())
+      ) {
+        continue;
+      }
       const aliases = Array.isArray(item.acceptedAnswers)
-        ? item.acceptedAnswers.map((a) => String(a ?? '').trim()).filter(Boolean)
+        ? item.acceptedAnswers.map((a) => fixPdfKerning(String(a ?? '').trim())).filter(Boolean)
         : [];
       const acceptedAnswers = [...new Set([ans, ...aliases])];
 
@@ -239,7 +263,7 @@ export function normalizeOpenRouterQuestions(rawItems, { mode, count, difficulty
 }
 
 /**
- * Build strict system + user prompt enforcing schema, grounding, and exact count.
+ * Build strict system + user prompt enforcing exam-grade quality, schema, grounding, and exact count.
  */
 function buildMessages(lessonText, { mode, count, difficulty, hasMath }) {
   const allowedList =
@@ -249,26 +273,35 @@ function buildMessages(lessonText, { mode, count, difficulty, hasMath }) {
         : 'multiple_choice, identification, fill_in_blank, true_false (balanced mix, ZERO problem_solving)'
       : `${mode} ONLY`;
 
+  const difficultyTarget = DIFFICULTY_GUIDANCE[difficulty] || DIFFICULTY_GUIDANCE.medium;
+
   const systemPrompt = [
-    'You are a strict academic exam author for StudyHelper.',
-    'Generate quiz questions strictly grounded in the provided lesson notes ONLY (never invent external facts).',
+    'You are a strict college-level academic exam author for StudyHelper.',
     'Output ONLY a valid JSON object matching {"questions": [...]} with no prose or markdown.',
     `Generate EXACTLY ${count} distinct questions at "${difficulty}" difficulty.`,
     `Allowed question type(s): ${allowedList}.`,
+    'Exam-Quality & Anti-Slop Rules (MANDATORY):',
+    '1. Natural, Complete Grammar: Write every question as a complete, self-contained, grammatically correct sentence. Never copy raw slide fragments, bullet headers, or broken PDF kerning (repair splits like "pro fi le" -> "profile"). Avoid awkward prefixes like "In the context of <fragment>..." when the concept can be stated naturally.',
+    '2. Non-Vague, Specific Questions: Give enough concrete context so a student who studied the lesson knows exactly what is being asked without guessing. Never write vague prompts like "Which of the following is true?" or "What is it?".',
+    '3. Plausible, Non-Obvious MCQ Distractors: All 4 multiple_choice options must belong to the same domain/category, share similar grammatical structure and word length, and be plausible distractors (no joke options, no single-word option mixed with full-sentence options, no obvious length giveaways).',
+    `4. Difficulty Scaling (target: ${difficulty} — ${difficultyTarget}):`,
+    '   - easy: Direct conceptual recall.',
+    '   - medium: Application, purpose, relationships, and mechanisms.',
+    '   - hard: Nuanced comparisons, edge cases, and multi-step reasoning.',
+    '5. Strict Grounding & Clean Answers: Strictly grounded in the provided lesson text ONLY (zero external trivia, zero answer leaks inside prompts). Identification answers must be concise canonical terms or acronyms — NEVER generic nouns or action verbs like "Cause", "Adds", or "Controls". For false true_false statements, swap a real concept or attribute from the lesson — NEVER insert lazy "not" negation.',
     'Schema per question:',
     '- multiple_choice: {"type":"multiple_choice","prompt":"...","choices":["opt1","opt2","opt3","opt4"],"answer":"exact matching choice","topic":"...","source":{"statement":"exact supporting quote"}}',
     '- identification: {"type":"identification","prompt":"...","answer":"concise canonical term","acceptedAnswers":["..."],"topic":"...","source":{"statement":"..."}}',
     '- fill_in_blank: {"type":"fill_in_blank","prompt":"Complete sentence with _____ blank.","answer":"missing word","acceptedAnswers":["..."],"topic":"...","source":{"statement":"..."}}',
-    '- true_false: {"type":"true_false","prompt":"Declarative statement.","answer":true,"topic":"...","source":{"statement":"..."}} (for false statements, swap real concepts from the lesson — NEVER use naive "not" negation)',
+    '- true_false: {"type":"true_false","prompt":"Declarative statement.","answer":true,"topic":"...","source":{"statement":"..."}}',
     hasMath
       ? '- problem_solving: {"type":"problem_solving","prompt":"Word problem using lesson formula...","answer":"numeric value","topic":"...","source":{"formula":"...","statement":"..."}}'
       : '',
-    'Hard rules: clear natural grammar, zero fragments, zero answer leaks inside prompts, 4 parallel distinct options for multiple_choice, exact count.',
   ]
     .filter(Boolean)
     .join('\n');
 
-  const clippedLesson = String(lessonText ?? '').trim().slice(0, MAX_LESSON_CHARS);
+  const clippedLesson = fixPdfKerning(String(lessonText ?? '').trim()).slice(0, MAX_LESSON_CHARS);
 
   return [
     { role: 'system', content: systemPrompt },
@@ -280,7 +313,7 @@ function buildMessages(lessonText, { mode, count, difficulty, hasMath }) {
 }
 
 /**
- * Generate a quiz via OpenRouter (`nvidia/nemotron-3-ultra:free`) using native fetch.
+ * Generate a quiz via OpenRouter (`nvidia/nemotron-3-ultra-550b-a55b:free`) using native fetch.
  *
  * @param {string} lessonText
  * @param {{
