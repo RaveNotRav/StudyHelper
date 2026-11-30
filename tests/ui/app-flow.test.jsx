@@ -486,7 +486,9 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     expect(INSPIRATIONAL_QUOTES).toHaveLength(20);
     expect(screen.queryByRole('dialog', { name: /Configure Quiz/i })).not.toBeInTheDocument();
     expect(await screen.findByTestId('quiz-generating-view')).toBeInTheDocument();
-    expect(screen.getByTestId('quiz-generating-spinner')).toBeInTheDocument();
+    const spinnerWell = screen.getByTestId('quiz-generating-spinner');
+    expect(spinnerWell).toBeInTheDocument();
+    expect(spinnerWell.querySelector('.conic-sweep-spinner')).not.toBeNull();
     expect(screen.getByText(/Crafting your quiz questions.../i)).toBeInTheDocument();
     expect(screen.getByText(/Powered by AI/i)).toBeInTheDocument();
 

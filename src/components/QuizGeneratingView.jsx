@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, Sparkles, Cpu } from 'lucide-react';
+import { Sparkles, Cpu } from 'lucide-react';
 
 export const INSPIRATIONAL_QUOTES = Object.freeze([
   {
@@ -135,23 +135,15 @@ export function QuizGeneratingView({
       }}
     >
       <style>{`
-        @keyframes studySpinnerRotate {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
         @keyframes studyQuoteFade {
           0% { opacity: 0; transform: translateY(6px); }
           15% { opacity: 1; transform: translateY(0); }
           100% { opacity: 1; transform: translateY(0); }
         }
-        .study-generating-spinner {
-          animation: studySpinnerRotate 1.1s linear infinite;
-        }
         .study-generating-quote {
           animation: studyQuoteFade 0.55s ease-out both;
         }
         @media (prefers-reduced-motion: reduce) {
-          .study-generating-spinner,
           .study-generating-quote {
             animation: none !important;
           }
@@ -214,21 +206,20 @@ export function QuizGeneratingView({
           </cite>
         </div>
 
-        {/* Center Section: Centered Buffer / Spinner */}
+        {/* Center Section: Centered Gradient Conic Sweep Spinner */}
         <div
           className="neu-inset"
           data-testid="quiz-generating-spinner"
           style={{
-            width: 78,
-            height: 78,
+            width: 82,
+            height: 82,
             borderRadius: '50%',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'var(--accent-blue)',
           }}
         >
-          <Loader2 size={34} className="study-generating-spinner" aria-hidden="true" />
+          <div className="conic-sweep-spinner" aria-hidden="true" />
         </div>
 
         {/* Status Text & Engine Pill */}
