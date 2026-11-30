@@ -146,6 +146,7 @@ export function AppShell() {
       difficulty,
       seed: Date.now(),
       strictCoreMixed: mode === 'mixed',
+      singleWordOnly: mode === 'mixed' || mode === 'identification',
     });
 
     if (generated.questions.length < count) {
@@ -170,6 +171,7 @@ export function AppShell() {
             difficulty,
             seed: 1,
             strictCoreMixed: mode === 'mixed',
+            singleWordOnly: mode === 'mixed' || mode === 'identification',
           });
       if (fallback.questions.length >= generated.questions.length) {
         generated = fallback;

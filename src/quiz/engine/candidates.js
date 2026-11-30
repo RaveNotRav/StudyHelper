@@ -201,9 +201,8 @@ export function generatePools(options) {
     }
 
     const validated = validateQuestions(candidates, { sourceText }).questions;
-    pools[type] = strictCoreMixed
-      ? validated.filter((q) => findQualityIssues(q).clean)
-      : validated;
+    const clean = validated.filter((q) => findQualityIssues(q).clean);
+    pools[type] = strictCoreMixed ? clean : (clean.length > 0 ? clean : validated);
   }
 
   return pools;

@@ -199,7 +199,16 @@ function revealsFact(question, fact) {
  * @param {number} maxUses
  * @returns {boolean}
  */
+function promptKeyFor(question) {
+  return exactKey(question?.prompt || question?.statement || '');
+}
+
 function canSelect(question, state, maxUses, relaxCrossFormatReveal = false) {
+  const pKey = promptKeyFor(question);
+  if (pKey && state.selectedPrompts.has(pKey)) {
+    return false;
+  }
+
   const facts = questionFacts(question);
   if (facts.length === 0) {
     return true;
@@ -255,6 +264,10 @@ function canSelect(question, state, maxUses, relaxCrossFormatReveal = false) {
 function markSelected(question, state) {
   state.selected.add(question);
   state.selectedQuestions.push(question);
+  const pKey = promptKeyFor(question);
+  if (pKey) {
+    state.selectedPrompts.add(pKey);
+  }
   const key = topicKey(question);
   state.topicCounts.set(key, (state.topicCounts.get(key) ?? 0) + 1);
 
@@ -330,6 +343,7 @@ export function selectQuestions(pools, targets, mode, count, seed, options = {})
   const state = {
     selected: new Set(),
     selectedQuestions: [],
+    selectedPrompts: new Set(),
     topicCounts: new Map(),
     factUses: new Map(),
     factObjects: new Map(),

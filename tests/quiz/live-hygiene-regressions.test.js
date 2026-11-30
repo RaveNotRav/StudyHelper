@@ -523,4 +523,54 @@ describe('live-testing extraction & hygiene regressions', () => {
       expect(String(q.source?.term ?? '').toLowerCase()).not.toBe('y^ i');
     }
   });
+
+  it('generates 30 clean, zero-duplicate multi-angle mixed questions from a noisy ML/clinical slide deck', () => {
+    const noisyDeck = [
+      'Machine Learning Regularization',
+      'Learns noise as patterns',
+      'During underfitting',
+      'Adds a Penalty: term to the loss function to discourage overly large model parameters.',
+      'Controls Complexity: Balances fitting the training data with keeping the model simple.',
+      'y^ i is a combination of both L1 as well as L2 regularization.',
+      'The pro fi le 2 is monitored with viral load, ALT, and AFP.',
+      'Regularization is a technique that adds a penalty term to the loss function to prevent overfitting.',
+      'Overfitting is a modeling error where a model memorizes training noise and generalizes poorly.',
+      'Underfitting is a modeling error where a model is too simple to capture underlying data trends.',
+      'Lasso is a regularization method that applies an L1 penalty to drive irrelevant weights to zero.',
+      'Ridge is a regularization method that applies an L2 squared penalty to shrink model coefficients.',
+      'Dropout is a neural network technique that randomly disables neurons during training iterations.',
+      'Hyperparameter is an external configuration value chosen prior to model parameter training.',
+      'Cross-validation is a resampling procedure used to evaluate model generalization on unseen folds.',
+      'Variance is the sensitivity of model predictions to fluctuations in the training dataset.',
+      'Bias is the systematic error introduced by approximating a complex problem with a simpler model.',
+      'Gradient is the vector of partial derivatives guiding iterative parameter updates during optimization.',
+      'Normalization is the scaling of numerical input features into a standard consistent range.',
+    ].join('\n');
+
+    const quiz = generateQuiz(noisyDeck, {
+      mode: 'mixed',
+      count: 30,
+      difficulty: 'medium',
+      seed: 1,
+      strictCoreMixed: true,
+    });
+
+    expect(quiz.questions).toHaveLength(30);
+    const uniquePrompts = new Set(quiz.questions.map((q) => q.prompt.trim().toLowerCase()));
+    expect(uniquePrompts.size).toBe(30);
+
+    const types = new Set(quiz.questions.map((q) => q.type));
+    expect(types.has('multiple_choice')).toBe(true);
+    expect(types.has('true_false')).toBe(true);
+    expect(types.has('fill_in_blank')).toBe(true);
+    expect(types.has('identification')).toBe(true);
+
+    for (const q of quiz.questions) {
+      expect(findQualityIssues(q).clean).toBe(true);
+      expect(q.prompt).not.toMatch(/pro fi le|The profile 2|\by\^\s*i\b/iu);
+      expect(q.prompt).not.toContain('Learns noise as patterns');
+      expect(q.prompt).not.toContain('During underfitting');
+      expect(['adds', 'controls', 'y^ i']).not.toContain(String(q.answer ?? '').trim().toLowerCase());
+    }
+  }, 30000);
 });

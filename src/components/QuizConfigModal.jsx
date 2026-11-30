@@ -51,6 +51,7 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
       difficulty,
       seed: 1,
       strictCoreMixed: mode === 'mixed',
+      singleWordOnly: mode === 'mixed' || mode === 'identification',
     });
     if (PREVIEW_CACHE.size >= MAX_PREVIEW_CACHE) {
       PREVIEW_CACHE.delete(PREVIEW_CACHE.keys().next().value);
