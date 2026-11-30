@@ -9,6 +9,8 @@ const DIFFICULTIES = [
 ];
 
 const COUNT_PRESETS = [10, 20, 30];
+const PREVIEW_CACHE = new Map();
+const MAX_PREVIEW_CACHE = 30;
 
 /**
  * Quiz configuration modal for difficulty, question count, and mode.
@@ -39,14 +41,23 @@ export function QuizConfigModal({ open, selectedDocuments, onClose, onGenerate }
 
   const previewQuiz = useMemo(() => {
     if (!open || !quizInput) return null;
-    return generateQuiz(quizInput, {
+    const cacheKey = `${selectedDocuments.map((d) => `${d.id}:${d.uploadDate || ''}`).join('|')}::${mode}::${difficulty}`;
+    if (PREVIEW_CACHE.has(cacheKey)) {
+      return PREVIEW_CACHE.get(cacheKey);
+    }
+    const result = generateQuiz(quizInput, {
       mode,
       count: 30,
       difficulty,
       seed: 1,
       strictCoreMixed: mode === 'mixed',
     });
-  }, [open, quizInput, mode, difficulty]);
+    if (PREVIEW_CACHE.size >= MAX_PREVIEW_CACHE) {
+      PREVIEW_CACHE.delete(PREVIEW_CACHE.keys().next().value);
+    }
+    PREVIEW_CACHE.set(cacheKey, result);
+    return result;
+  }, [open, quizInput, selectedDocuments, mode, difficulty]);
 
   const availableCount =
     previewQuiz?.totalValidQuestions ?? previewQuiz?.questions?.length ?? 0;

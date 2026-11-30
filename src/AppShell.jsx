@@ -107,7 +107,8 @@ export function AppShell() {
       setReaderDocId(null);
       setActiveView('library');
     }
-    await refreshData();
+    setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    setHistory(await listQuizResults());
   };
 
   const handleToggleSelect = (docId) => {
@@ -216,7 +217,7 @@ export function AppShell() {
         score: scored.correct,
         maxScore: scored.total,
       });
-      await refreshData();
+      setHistory(await listQuizResults());
     }
   };
 

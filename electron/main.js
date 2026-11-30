@@ -110,8 +110,6 @@ function createWindow() {
     icon: savedIcon,
   });
 
-  mainWindow.webContents.session.clearCache();
-
   const isDev = process.env.NODE_ENV === 'development' || process.env.WAIT_ON_WEB === 'true';
 
   if (isDev) {
