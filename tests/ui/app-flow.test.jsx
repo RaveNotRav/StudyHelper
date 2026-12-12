@@ -66,6 +66,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     globalThis.fetch = originalFetch;
     cleanup();
     closeDatabase();
@@ -456,6 +457,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
   }, 30000);
 
   it('uses built-in OpenRouter AI when online and falls back seamlessly on 429 rate-limit', async () => {
+    vi.stubEnv('VITE_OPENROUTER_API_KEY', 'test-ui-primary-key');
     let resolveFetch;
     globalThis.fetch = vi.fn().mockImplementationOnce(
       () =>

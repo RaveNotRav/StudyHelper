@@ -28,6 +28,12 @@ jobs:
           java-version: '21'
           distribution: temurin
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
       - name: Install dependencies
         run: npm ci
 
@@ -45,13 +51,16 @@ jobs:
 
       - name: Build Android debug APK
         run: |
+          sed -i 's/\r$//' android/gradlew
           chmod +x android/gradlew
-          cd android && ./gradlew assembleDebug
+          cd android && ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Stage StudyHelper-Android.apk
+      - name: Stage and verify StudyHelper-Android.apk
         run: |
           mkdir -p dist-android
           cp android/app/build/outputs/apk/debug/app-debug.apk dist-android/StudyHelper-Android.apk
+          test -s dist-android/StudyHelper-Android.apk
+          ls -lh dist-android/StudyHelper-Android.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -59,6 +68,7 @@ jobs:
           name: StudyHelper-Android-APK
           path: dist-android/StudyHelper-Android.apk
           retention-days: 30
+          if-no-files-found: error
 
   build-windows:
     name: Build Windows Desktop
@@ -82,12 +92,20 @@ jobs:
       - name: Build Windows desktop app
         run: npm run build:exe
         env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           VITE_OPENROUTER_API_KEY: ${{ secrets.VITE_OPENROUTER_API_KEY }}
           VITE_OPENROUTER_BACKUP_API_KEY: ${{ secrets.VITE_OPENROUTER_BACKUP_API_KEY }}
 
-      - name: Package StudyHelper-Windows.zip
+      - name: Verify StudyHelper.exe and package StudyHelper-Windows.zip
         shell: pwsh
-        run: Compress-Archive -Path dist-electron/win-unpacked/* -DestinationPath dist-electron/StudyHelper-Windows.zip -Force
+        run: |
+          if (-not (Test-Path 'dist-electron/win-unpacked/StudyHelper.exe')) {
+            throw 'Missing dist-electron/win-unpacked/StudyHelper.exe'
+          }
+          Compress-Archive -Path dist-electron/win-unpacked/* -DestinationPath dist-electron/StudyHelper-Windows.zip -Force
+          if (-not (Test-Path 'dist-electron/StudyHelper-Windows.zip')) {
+            throw 'Missing dist-electron/StudyHelper-Windows.zip'
+          }
 
       - name: Upload Windows Desktop artifact
         uses: actions/upload-artifact@v4
@@ -95,3 +113,4 @@ jobs:
           name: StudyHelper-Windows-Desktop
           path: dist-electron/StudyHelper-Windows.zip
           retention-days: 30
+          if-no-files-found: error
