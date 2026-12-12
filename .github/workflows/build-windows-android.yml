@@ -94,7 +94,13 @@ jobs:
         run: npm test
 
       - name: Build Windows desktop app
-        run: npm run build:exe
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'node_modules/electron/dist')) {
+            node node_modules/electron/install.js
+          }
+          npx vite build
+          npx electron-builder --win --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           VITE_OPENROUTER_API_KEY: ${{ secrets.VITE_OPENROUTER_API_KEY }}
