@@ -7,6 +7,7 @@ import {
   PenTool,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Undo2,
   ZoomIn,
   ZoomOut,
@@ -43,6 +44,7 @@ export function buildUnifiedStudyPages(document, pdfPageCount = 0) {
       pageNumber: idx + 1,
       title: `${docTitle} — Page ${idx + 1}`,
       lines: [],
+      blocks: [],
       images: [],
       isPdfCanvas: true,
     }));
@@ -54,10 +56,12 @@ export function buildUnifiedStudyPages(document, pdfPageCount = 0) {
       const lines = Array.isArray(slide.lines)
         ? slide.lines.filter(Boolean)
         : rawText.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean);
+      const blocks = Array.isArray(slide.blocks) ? slide.blocks : [];
       return {
         pageNumber: idx + 1,
         title: slide.title || `${docTitle} — Section ${idx + 1}`,
         lines,
+        blocks,
         images: Array.isArray(slide.images) ? slide.images : [],
         isPdfCanvas: false,
       };
@@ -70,7 +74,16 @@ export function buildUnifiedStudyPages(document, pdfPageCount = 0) {
     .filter(Boolean);
 
   if (allLines.length === 0) {
-    return [{ pageNumber: 1, title: docTitle, lines: ['No readable text available.'], images: [], isPdfCanvas: false }];
+    return [
+      {
+        pageNumber: 1,
+        title: docTitle,
+        lines: ['No readable text available.'],
+        blocks: [],
+        images: [],
+        isPdfCanvas: false,
+      },
+    ];
   }
 
   const pages = [];
@@ -80,11 +93,121 @@ export function buildUnifiedStudyPages(document, pdfPageCount = 0) {
       pageNumber: pages.length + 1,
       title: pages.length === 0 ? docTitle : `${docTitle} — Part ${pages.length + 1}`,
       lines: chunk,
+      blocks: [],
       images: [],
       isPdfCanvas: false,
     });
   }
   return pages;
+}
+
+/**
+ * Detect compact phone viewport (< 768px) while defaulting to desktop on jsdom (1024px) / SSR.
+ *
+ * @returns {boolean}
+ */
+function detectCompactViewport() {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.innerWidth === 'number' && window.innerWidth > 0) {
+    return window.innerWidth < 768;
+  }
+  return Boolean(window.matchMedia?.('(max-width: 767px)').matches);
+}
+
+/**
+ * Render structured Word/slide blocks with headings, bullet lists, and scrollable HTML tables.
+ *
+ * @param {Array<{ kind: string, text: string, cells?: string[] }>} blocks
+ */
+function renderStructuredBlocks(blocks) {
+  const nodes = [];
+  let i = 0;
+
+  while (i < blocks.length) {
+    const block = blocks[i];
+
+    if (block.kind === 'table_row') {
+      const tableRows = [];
+      const startIdx = i;
+      while (i < blocks.length && blocks[i].kind === 'table_row') {
+        const cells = Array.isArray(blocks[i].cells) && blocks[i].cells.length > 0
+          ? blocks[i].cells
+          : String(blocks[i].text || '').split(' | ');
+        tableRows.push(cells);
+        i += 1;
+      }
+
+      const hasHeader = tableRows.length > 1;
+      const headerRow = hasHeader ? tableRows[0] : null;
+      const bodyRows = hasHeader ? tableRows.slice(1) : tableRows;
+
+      nodes.push(
+        <div key={`table-${startIdx}`} className="study-table-wrap">
+          <table className="study-table">
+            {headerRow && (
+              <thead>
+                <tr>
+                  {headerRow.map((cell, cIdx) => (
+                    <th key={cIdx}>{cell}</th>
+                  ))}
+                </tr>
+              </thead>
+            )}
+            <tbody>
+              {bodyRows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
+    if (block.kind === 'heading') {
+      nodes.push(
+        <h4
+          key={`heading-${i}`}
+          style={{
+            margin: '0.4rem 0 0.1rem',
+            fontWeight: 700,
+            fontSize: '1.05em',
+            lineHeight: 1.35,
+            color: 'var(--text-primary)',
+          }}
+        >
+          {block.text}
+        </h4>,
+      );
+    } else if (block.kind === 'list') {
+      nodes.push(
+        <p
+          key={`list-${i}`}
+          style={{
+            margin: 0,
+            paddingLeft: '1rem',
+            color: 'var(--text-primary)',
+          }}
+        >
+          {block.text}
+        </p>,
+      );
+    } else {
+      nodes.push(
+        <p key={`para-${i}`} style={{ margin: 0, color: 'var(--text-primary)' }}>
+          {block.text}
+        </p>,
+      );
+    }
+
+    i += 1;
+  }
+
+  return nodes;
 }
 
 /**
@@ -112,6 +235,7 @@ function StudySheetCard({
   page,
   totalPages,
   zoom,
+  isCompactViewport,
   pdfDoc,
   tool,
   color,
@@ -225,7 +349,7 @@ function StudySheetCard({
       return () => observer.disconnect();
     }
     return undefined;
-  }, [zoom, page.lines.length, imageUrls.length]);
+  }, [zoom, page.lines.length, page.blocks?.length, imageUrls.length]);
 
   const drawStrokes = useCallback(
     (strokeList, liveStroke = null) => {
@@ -332,10 +456,10 @@ function StudySheetCard({
         width: '100%',
         maxWidth: sheetWidth,
         margin: '0 auto',
-        padding: '1.5rem 2rem',
+        padding: isCompactViewport ? '0.9rem 1rem' : '1.5rem 2rem',
         display: 'flex',
         flexDirection: 'column',
-        gap: '1rem',
+        gap: isCompactViewport ? '0.75rem' : '1rem',
         overflow: 'hidden',
       }}
     >
@@ -343,14 +467,23 @@ function StudySheetCard({
       <header
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
-          gap: '0.75rem',
-          paddingBottom: '0.75rem',
+          gap: '0.5rem',
+          paddingBottom: '0.65rem',
           borderBottom: '1px solid var(--border-subtle)',
         }}
       >
-        <h3 style={{ fontSize: `${Math.max(0.95, 1.05 * zoom)}rem`, fontWeight: 700, lineHeight: 1.3 }}>
+        <h3
+          style={{
+            fontSize: isCompactViewport
+              ? `calc(clamp(0.98rem, 3.2vw, 1.12rem) * ${zoom})`
+              : `${Math.max(0.95, 1.05 * zoom)}rem`,
+            fontWeight: 700,
+            lineHeight: 1.3,
+          }}
+        >
           {page.title}
         </h3>
         <span className="neu-badge neu-badge-blue" style={{ flexShrink: 0 }}>
@@ -372,28 +505,33 @@ function StudySheetCard({
             display: 'flex',
             flexDirection: 'column',
             gap: '0.6rem',
-            fontSize: `${Math.max(0.88, 0.98 * zoom)}rem`,
+            fontSize: isCompactViewport
+              ? `calc(clamp(0.92rem, 2.6vw, 1.05rem) * ${zoom})`
+              : `${Math.max(0.88, 0.98 * zoom)}rem`,
             lineHeight: 1.65,
             maxWidth: '72ch',
+            width: '100%',
             userSelect: tool === 'read' ? 'text' : 'none',
             WebkitUserSelect: tool === 'read' ? 'text' : 'none',
           }}
         >
-          {page.lines.map((line, idx) => {
-            const isBullet = /^[•▪◦■✓➢❑\-*]\s+/u.test(line);
-            return (
-              <p
-                key={idx}
-                style={{
-                  margin: 0,
-                  paddingLeft: isBullet ? '1rem' : 0,
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {line}
-              </p>
-            );
-          })}
+          {Array.isArray(page.blocks) && page.blocks.length > 0
+            ? renderStructuredBlocks(page.blocks)
+            : page.lines.map((line, idx) => {
+                const isBullet = /^[•▪◦■✓➢❑\-*]\s+/u.test(line);
+                return (
+                  <p
+                    key={idx}
+                    style={{
+                      margin: 0,
+                      paddingLeft: isBullet ? '1rem' : 0,
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {line}
+                  </p>
+                );
+              })}
 
           {imageUrls.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.5rem' }}>
@@ -402,7 +540,7 @@ function StudySheetCard({
                   key={url}
                   src={url}
                   alt={`Study figure ${idx + 1}`}
-                  style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 12, objectFit: 'contain' }}
+                  style={{ maxWidth: '100%', height: 'auto', maxHeight: 360, borderRadius: 12, objectFit: 'contain' }}
                 />
               ))}
             </div>
@@ -470,6 +608,8 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
   const [tool, setTool] = useState('read');
   const [color, setColor] = useState(COLOR_SWATCHES[0].hex);
   const [zoom, setZoom] = useState(1);
+  const [isCompactViewport, setIsCompactViewport] = useState(() => detectCompactViewport());
+  const [toolsOpen, setToolsOpen] = useState(() => !detectCompactViewport());
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [annotationsState, setAnnotationsState] = useState(() => ({
@@ -479,6 +619,26 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
   const [lastAnnotatedPage, setLastAnnotatedPage] = useState(1);
   const annotationsByPage =
     annotationsState.docId === document?.id ? annotationsState.pages : {};
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const syncViewport = () => {
+      const compact = detectCompactViewport();
+      setIsCompactViewport((prev) => {
+        if (prev !== compact) {
+          setToolsOpen(!compact);
+        }
+        return compact;
+      });
+    };
+    window.addEventListener('resize', syncViewport);
+    const mq = window.matchMedia?.('(max-width: 767px)');
+    mq?.addEventListener?.('change', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      mq?.removeEventListener?.('change', syncViewport);
+    };
+  }, []);
 
   useEffect(() => {
     setAnnotationsState({
@@ -621,141 +781,125 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
     0,
   );
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', maxWidth: 1120, width: '100%', margin: '0 auto' }}>
-      {/* Sticky Review-Only Annotation & Study Toolbar */}
-      <div
-        className="neu-card"
-        role="toolbar"
-        aria-label="Study Material Review Toolbar"
-        style={{
-          position: 'sticky',
-          top: 0,
-          zIndex: 20,
-          padding: '0.85rem 1.15rem',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.75rem',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+  const fileTypeLabel = String(document?.fileType || 'doc').toUpperCase();
+  const hasActiveAnnotationTool = tool !== 'read';
+
+  const annotationControls = (
+    <>
+      {/* Pen & Highlighter Mode Tools */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: isCompactViewport ? '0.35rem' : '0.45rem', flexWrap: isCompactViewport ? 'nowrap' : 'wrap' }}>
+        {[
+          { id: 'read', label: 'Read / Scroll', icon: MousePointer },
+          { id: 'pen', label: 'Pen', icon: PenTool },
+          { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
+          { id: 'eraser', label: 'Eraser', icon: Eraser },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={`neu-btn ${tool === id ? 'active' : ''}`}
+            aria-pressed={tool === id}
+            style={{
+              padding: isCompactViewport ? '0.35rem 0.6rem' : '0.45rem 0.75rem',
+              fontSize: isCompactViewport ? '0.78rem' : '0.82rem',
+              minHeight: isCompactViewport ? 36 : undefined,
+              whiteSpace: 'nowrap',
+              border: tool === id ? '2px solid var(--accent-blue)' : undefined,
+            }}
+            onClick={() => setTool(id)}
+          >
+            <Icon size={15} />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Color Swatches */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }} aria-label="Annotation colors">
+        {COLOR_SWATCHES.map((swatch) => (
+          <button
+            key={swatch.id}
+            type="button"
+            aria-label={`Color ${swatch.label}`}
+            aria-pressed={color === swatch.hex}
+            title={swatch.label}
+            onClick={() => setColor(swatch.hex)}
+            style={{
+              width: 24,
+              height: 24,
+              borderRadius: '50%',
+              background: swatch.hex,
+              border: color === swatch.hex ? '3px solid var(--accent-blue)' : '2px solid var(--border-subtle)',
+              cursor: 'pointer',
+              padding: 0,
+              flexShrink: 0,
+            }}
+          />
+        ))}
+      </div>
+
+      {/* Undo, Clear, Zoom */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: isCompactViewport ? '0.35rem' : '0.45rem', flexWrap: isCompactViewport ? 'nowrap' : 'wrap' }}>
+        <button
+          type="button"
+          className="neu-btn"
+          style={{
+            padding: isCompactViewport ? '0.35rem 0.6rem' : '0.45rem 0.7rem',
+            fontSize: isCompactViewport ? '0.78rem' : '0.82rem',
+            minHeight: isCompactViewport ? 36 : undefined,
+            whiteSpace: 'nowrap',
+          }}
+          disabled={totalStrokes === 0}
+          onClick={handleUndo}
+          aria-label="Undo annotation"
+        >
+          <Undo2 size={15} />
+          Undo
+        </button>
+
+        <button
+          type="button"
+          className="neu-btn neu-btn-danger"
+          style={{
+            padding: isCompactViewport ? '0.35rem 0.6rem' : '0.45rem 0.7rem',
+            fontSize: isCompactViewport ? '0.78rem' : '0.82rem',
+            minHeight: isCompactViewport ? 36 : undefined,
+            whiteSpace: 'nowrap',
+          }}
+          disabled={totalStrokes === 0}
+          onClick={handleClearAnnotations}
+        >
+          <RotateCcw size={15} />
+          Clear Annotations
+        </button>
+
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
           <button
             type="button"
-            className="neu-btn"
-            style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem' }}
-            onClick={onBackToLibrary}
+            className="neu-btn neu-btn-icon"
+            style={{ width: 32, height: 32, minHeight: 32 }}
+            disabled={zoom <= 0.5}
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+            aria-label="Zoom out"
           >
-            <ArrowLeft size={15} />
-            Back to Library
+            <ZoomOut size={14} />
           </button>
-
-          <span className="neu-badge neu-badge-blue">
-            {String(document?.fileType || 'doc').toUpperCase()} · {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
+          <span style={{ fontSize: '0.8rem', fontWeight: 700, minWidth: 42, textAlign: 'center' }}>
+            {Math.round(zoom * 100)}%
           </span>
-        </div>
-
-        {/* Pen & Highlighter Mode Tools */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-          {[
-            { id: 'read', label: 'Read / Scroll', icon: MousePointer },
-            { id: 'pen', label: 'Pen', icon: PenTool },
-            { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
-            { id: 'eraser', label: 'Eraser', icon: Eraser },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={`neu-btn ${tool === id ? 'active' : ''}`}
-              aria-pressed={tool === id}
-              style={{
-                padding: '0.45rem 0.75rem',
-                fontSize: '0.82rem',
-                border: tool === id ? '2px solid var(--accent-blue)' : undefined,
-              }}
-              onClick={() => setTool(id)}
-            >
-              <Icon size={15} />
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Color Swatches */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }} aria-label="Annotation colors">
-          {COLOR_SWATCHES.map((swatch) => (
-            <button
-              key={swatch.id}
-              type="button"
-              aria-label={`Color ${swatch.label}`}
-              aria-pressed={color === swatch.hex}
-              title={swatch.label}
-              onClick={() => setColor(swatch.hex)}
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: '50%',
-                background: swatch.hex,
-                border: color === swatch.hex ? '3px solid var(--accent-blue)' : '2px solid var(--border-subtle)',
-                cursor: 'pointer',
-                padding: 0,
-              }}
-            />
-          ))}
-        </div>
-
-        {/* Undo, Clear, Zoom, Start Quiz */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="neu-btn"
-            style={{ padding: '0.45rem 0.7rem', fontSize: '0.82rem' }}
-            disabled={totalStrokes === 0}
-            onClick={handleUndo}
-            aria-label="Undo annotation"
+            className="neu-btn neu-btn-icon"
+            style={{ width: 32, height: 32, minHeight: 32 }}
+            disabled={zoom >= 2}
+            onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
+            aria-label="Zoom in"
           >
-            <Undo2 size={15} />
-            Undo
+            <ZoomIn size={14} />
           </button>
+        </div>
 
-          <button
-            type="button"
-            className="neu-btn neu-btn-danger"
-            style={{ padding: '0.45rem 0.7rem', fontSize: '0.82rem' }}
-            disabled={totalStrokes === 0}
-            onClick={handleClearAnnotations}
-          >
-            <RotateCcw size={15} />
-            Clear Annotations
-          </button>
-
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-            <button
-              type="button"
-              className="neu-btn neu-btn-icon"
-              style={{ width: 32, height: 32 }}
-              disabled={zoom <= 0.5}
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-              aria-label="Zoom out"
-            >
-              <ZoomOut size={14} />
-            </button>
-            <span style={{ fontSize: '0.8rem', fontWeight: 700, minWidth: 42, textAlign: 'center' }}>
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              className="neu-btn neu-btn-icon"
-              style={{ width: 32, height: 32 }}
-              disabled={zoom >= 2}
-              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
-              aria-label="Zoom in"
-            >
-              <ZoomIn size={14} />
-            </button>
-          </div>
-
+        {!isCompactViewport && (
           <button
             type="button"
             className="neu-btn neu-btn-primary"
@@ -765,17 +909,134 @@ export function DocumentViewer({ document, onBackToLibrary, onStartQuiz }) {
             <Play size={15} />
             Start Quiz
           </button>
-        </div>
+        )}
+      </div>
+    </>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: isCompactViewport ? '0.85rem' : '1.25rem', maxWidth: 1120, width: '100%', margin: '0 auto' }}>
+      {/* Sticky Review-Only Annotation & Study Toolbar */}
+      <div
+        className="neu-card"
+        role="toolbar"
+        aria-label="Study Material Review Toolbar"
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
+          padding: isCompactViewport ? '0.45rem 0.65rem' : '0.85rem 1.15rem',
+          display: 'flex',
+          flexDirection: isCompactViewport ? 'column' : 'row',
+          flexWrap: isCompactViewport ? 'nowrap' : 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: isCompactViewport ? (toolsOpen ? '0.5rem' : 0) : '0.75rem',
+        }}
+      >
+        {isCompactViewport ? (
+          <>
+            <div
+              style={{
+                width: '100%',
+                minHeight: 42,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.4rem',
+                flexWrap: 'nowrap',
+              }}
+            >
+              <button
+                type="button"
+                className="neu-btn"
+                aria-label="Back to Library"
+                style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem', minHeight: 38 }}
+                onClick={onBackToLibrary}
+              >
+                <ArrowLeft size={15} />
+                Back
+              </button>
+
+              <span className="neu-badge neu-badge-blue" style={{ padding: '0.25rem 0.55rem', fontSize: '0.72rem', whiteSpace: 'nowrap' }}>
+                {fileTypeLabel} · {pages.length}P
+              </span>
+
+              <button
+                type="button"
+                className={`neu-btn ${toolsOpen || hasActiveAnnotationTool ? 'active' : ''}`}
+                data-testid="toggle-study-tools"
+                aria-expanded={toolsOpen}
+                style={{
+                  padding: '0.35rem 0.65rem',
+                  fontSize: '0.8rem',
+                  minHeight: 38,
+                  position: 'relative',
+                }}
+                onClick={() => setToolsOpen((open) => !open)}
+              >
+                <SlidersHorizontal size={14} />
+                Tools
+                {hasActiveAnnotationTool && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: '50%',
+                      background: color,
+                      display: 'inline-block',
+                    }}
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="neu-btn neu-btn-primary"
+                aria-label="Start Quiz"
+                style={{ padding: '0.35rem 0.7rem', fontSize: '0.8rem', minHeight: 38, whiteSpace: 'nowrap' }}
+                onClick={() => onStartQuiz(document.id)}
+              >
+                <Play size={14} />
+                Quiz
+              </button>
+            </div>
+
+            {toolsOpen && <div className="study-tools-strip">{annotationControls}</div>}
+          </>
+        ) : (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="neu-btn"
+                style={{ padding: '0.45rem 0.85rem', fontSize: '0.84rem' }}
+                onClick={onBackToLibrary}
+              >
+                <ArrowLeft size={15} />
+                Back to Library
+              </button>
+
+              <span className="neu-badge neu-badge-blue">
+                {fileTypeLabel} · {pages.length} {pages.length === 1 ? 'Page' : 'Pages'}
+              </span>
+            </div>
+
+            {annotationControls}
+          </>
+        )}
       </div>
 
       {/* Unified Study Sheets List */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', paddingBottom: '2rem' }}>
+      <section style={{ display: 'flex', flexDirection: 'column', gap: isCompactViewport ? '0.9rem' : '1.25rem', paddingBottom: '2rem' }}>
         {pages.map((page) => (
           <StudySheetCard
             key={page.pageNumber}
             page={page}
             totalPages={pages.length}
             zoom={zoom}
+            isCompactViewport={isCompactViewport}
             pdfDoc={pdfDoc}
             tool={tool}
             color={color}

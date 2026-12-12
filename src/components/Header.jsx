@@ -25,6 +25,7 @@ export function Header({
 
   return (
     <header
+      className="app-header"
       style={{
         background: 'var(--titlebar-bg)',
         borderBottom: '1px solid var(--border-subtle)',
@@ -37,7 +38,7 @@ export function Header({
         WebkitAppRegion: isElectron ? 'drag' : undefined,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+      <div className="app-header-brand" style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
         <div
           className="neu-card-sm"
           style={{
@@ -56,7 +57,7 @@ export function Header({
           <div style={{ fontWeight: 800, fontSize: '1.05rem', letterSpacing: '-0.2px' }}>
             StudyHelper
           </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+          <div className="app-header-tagline" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
             Turn Notes Into Knowledge
           </div>
         </div>
@@ -66,6 +67,7 @@ export function Header({
       </div>
 
       <div
+        className="app-header-nav"
         style={{
           display: 'flex',
           alignItems: 'center',

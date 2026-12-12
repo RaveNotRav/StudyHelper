@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import 'fake-indexeddb/auto';
+import JSZip from 'jszip';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -547,4 +548,79 @@ describe('AppShell UI & IndexedDB integration flow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Generate Quiz/i }));
     expect(await screen.findByText(/Question 1 of 2/i)).toBeInTheDocument();
   }, 30000);
+
+  it('renders structured .docx tables/bullets in DocumentViewer and collapses the sticky toolbar on phone viewports', async () => {
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+
+    try {
+      const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Operating Systems</w:t></w:r></w:p>
+            <w:p>
+              <w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>
+              <w:r><w:t>Kernel manages CPU scheduling and virtual memory</w:t></w:r>
+            </w:p>
+            <w:tbl>
+              <w:tr>
+                <w:tc><w:p><w:r><w:t>Component</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t>Role</w:t></w:r></w:p></w:tc>
+              </w:tr>
+              <w:tr>
+                <w:tc><w:p><w:r><w:t>Scheduler</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t>Assigns CPU time slices</w:t></w:r></w:p></w:tc>
+              </w:tr>
+            </w:tbl>
+          </w:body>
+        </w:document>`;
+
+      const zip = new JSZip();
+      zip.file('word/document.xml', xml);
+      const docxBytes = await zip.generateAsync({ type: 'uint8array' });
+      const docxFile = new File([docxBytes], 'OS_Guide.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      render(<AppShell />);
+      expect(await screen.findByText(/No lessons saved yet/i)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByTestId('file-upload-input'), { target: { files: [docxFile] } });
+      expect(await screen.findByText('OS_Guide')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Study/i }));
+
+      // Structured .docx heading, bullet list item, and HTML table render cleanly
+      expect(await screen.findByText('Operating Systems')).toBeInTheDocument();
+      expect(screen.getByText(/• Kernel manages CPU scheduling and virtual memory/i)).toBeInTheDocument();
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.getByText('Scheduler')).toBeInTheDocument();
+      expect(screen.getByText('Assigns CPU time slices')).toBeInTheDocument();
+
+      // Mobile (< 768px) toolbar starts collapsed with a single compact top bar
+      const toggleBtn = screen.getByTestId('toggle-study-tools');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: /^Pen$/i })).not.toBeInTheDocument();
+
+      // Expanding reveals annotation and zoom tools, and clicking again collapses cleanly
+      fireEvent.click(toggleBtn);
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('button', { name: /^Pen$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Zoom in/i })).toBeInTheDocument();
+
+      fireEvent.click(toggleBtn);
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: /^Pen$/i })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalInnerWidth,
+      });
+    }
+  }, 20000);
 });
