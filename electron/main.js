@@ -92,6 +92,7 @@ function registerIpcHandlers() {
 
 function createWindow() {
   const savedIcon = loadSavedAppIcon();
+  const isDev = process.env.NODE_ENV === 'development' || process.env.WAIT_ON_WEB === 'true';
 
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -105,12 +106,11 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
+      devTools: isDev,
       webSecurity: false, // Allow local blob/file streams
     },
     icon: savedIcon,
   });
-
-  const isDev = process.env.NODE_ENV === 'development' || process.env.WAIT_ON_WEB === 'true';
 
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');

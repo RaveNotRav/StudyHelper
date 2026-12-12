@@ -8,7 +8,7 @@ import { extensionOf, baseName } from './parsers/common.js';
 import {
   generateQuiz,
   generateQuizWithOpenRouter,
-  getConfiguredOpenRouterKey,
+  getConfiguredOpenRouterKeys,
 } from './quiz/engine/index.js';
 import { detectQuantitativeLesson } from './quiz/extraction/index.js';
 import { scoreQuiz } from './quiz/scoring/index.js';
@@ -190,9 +190,9 @@ export function AppShell() {
 
     let generated = null;
     const docTitle = selectedDocs.map((d) => d.title).join(' + ');
-    const apiKey = getConfiguredOpenRouterKey();
+    const apiKeys = getConfiguredOpenRouterKeys();
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    const useAI = Boolean(apiKey && isOnline && combinedText);
+    const useAI = Boolean(apiKeys.length > 0 && isOnline && combinedText);
 
     setConfigOpen(false);
     setGeneratingQuiz(true);
@@ -203,7 +203,7 @@ export function AppShell() {
       if (useAI) {
         try {
           const aiQuiz = await generateQuizWithOpenRouter(combinedText, {
-            apiKey,
+            apiKeys,
             mode,
             count,
             difficulty,

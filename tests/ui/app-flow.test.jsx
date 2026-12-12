@@ -8,6 +8,7 @@ import '@testing-library/jest-dom/vitest';
 import { AppShell } from '../../src/AppShell.jsx';
 import { INSPIRATIONAL_QUOTES } from '../../src/components/QuizGeneratingView.jsx';
 import { DB_NAME, closeDatabase, openDatabase } from '../../src/db/schema.js';
+import { resetOpenRouterGuards } from '../../src/quiz/engine/index.js';
 import { listDocuments } from '../../src/db/documents.js';
 import { listQuizResults } from '../../src/db/quizzes.js';
 
@@ -55,6 +56,7 @@ describe('AppShell UI & IndexedDB integration flow', () => {
 
   beforeEach(async () => {
     configure({ asyncUtilTimeout: 6000 });
+    resetOpenRouterGuards();
     // Default jsdom UI tests run offline so they exercise deterministic fallback without live API calls
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('offline test environment'));
     cleanup();

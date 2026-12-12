@@ -89,9 +89,26 @@ assert(
   'src/quiz/engine/openrouter.js must wire nvidia/nemotron-3-ultra-550b-a55b:free against OpenRouter REST API'
 );
 assert(
-  openRouterSrc.includes('VITE_OPENROUTER_API_KEY') && !/AQ\.[A-Za-z0-9_-]{20,}/u.test(openRouterSrc),
+  openRouterSrc.includes('OPENROUTER_BACKUP_MODEL') &&
+    openRouterSrc.includes('nvidia/nemotron-3.5-lightning:free') &&
+    openRouterSrc.includes('VITE_OPENROUTER_BACKUP_API_KEY') &&
+    openRouterSrc.includes('redactSecrets'),
+  'CRITERION_1_OPENROUTER_FAILOVER_AND_REDACTION',
+  'src/quiz/engine/openrouter.js must wire OPENROUTER_BACKUP_MODEL (nvidia/nemotron-3.5-lightning:free), VITE_OPENROUTER_BACKUP_API_KEY, and redactSecrets'
+);
+assert(
+  openRouterSrc.includes('VITE_OPENROUTER_API_KEY') &&
+    !/sk-or-v1-[A-Za-z0-9_-]{20,}/u.test(openRouterSrc) &&
+    !/AQ\.[A-Za-z0-9_-]{20,}/u.test(openRouterSrc),
   'CRITERION_1_NO_HARDCODED_KEY',
-  'OpenRouter API key must be read from VITE_OPENROUTER_API_KEY and never hardcoded in src/'
+  'OpenRouter API keys must be read from env vars and never hardcoded in src/'
+);
+
+const electronMainSrc = await fs.readFile(path.join(root, 'electron/main.js'), 'utf8');
+assert(
+  /devTools\s*:\s*isDev\b/u.test(electronMainSrc),
+  'CRITERION_1_ELECTRON_DEVTOOLS_GUARD',
+  'electron/main.js must enforce devTools: isDev inside BrowserWindow webPreferences'
 );
 
 const gitignoreSrc = await fs.readFile(path.join(root, '.gitignore'), 'utf8');
@@ -100,6 +117,47 @@ assert(
   'CRITERION_1_ENV_LOCAL_IGNORED',
   '.env.local must be listed in .gitignore'
 );
+
+// Recursive tracked-file secret scan across repo code/docs
+const SECRET_PATTERNS = [/sk-or-v1-[A-Za-z0-9_-]{20,}/u, /AQ\.[A-Za-z0-9_-]{20,}/u];
+const SECRET_SCAN_FILES = ['README.md', 'GOAL.md', 'index.html', 'package.json'];
+const SECRET_SCAN_DIRS = ['src', 'electron', 'scripts', 'tests'];
+const SECRET_SCAN_SKIP_DIRS = new Set(['node_modules', 'MyApp', 'real', 'reference']);
+
+async function scanFileForSecrets(fullPath) {
+  let content;
+  try {
+    content = await fs.readFile(fullPath, 'utf8');
+  } catch {
+    return;
+  }
+  const leaked = SECRET_PATTERNS.some((pattern) => pattern.test(content));
+  assert(
+    !leaked,
+    'CRITERION_1_NO_SECRET_LEAKS',
+    `Hardcoded secret token detected in ${path.relative(root, fullPath)}`
+  );
+}
+
+async function scanDirForSecrets(dir) {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      if (!SECRET_SCAN_SKIP_DIRS.has(entry.name)) {
+        await scanDirForSecrets(path.join(dir, entry.name));
+      }
+    } else if (/\.(?:js|jsx|mjs|cjs|ts|tsx|json|md|html|css)$/iu.test(entry.name)) {
+      await scanFileForSecrets(path.join(dir, entry.name));
+    }
+  }
+}
+
+for (const relFile of SECRET_SCAN_FILES) {
+  await scanFileForSecrets(path.join(root, relFile));
+}
+for (const relDir of SECRET_SCAN_DIRS) {
+  await scanDirForSecrets(path.join(root, relDir));
+}
 
 // Check no eval() in src/
 async function scanNoEval(dir) {

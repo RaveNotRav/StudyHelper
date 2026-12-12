@@ -1,11 +1,15 @@
 // @vitest-environment node
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   OPENROUTER_API_URL,
+  OPENROUTER_BACKUP_MODEL,
   OPENROUTER_MODEL,
+  OPENROUTER_MODELS,
   generateQuizWithOpenRouter,
   normalizeOpenRouterQuestions,
+  redactSecrets,
+  resetOpenRouterGuards,
   stripReasoningAndFences,
 } from '../../src/quiz/engine/openrouter.js';
 import { scoreQuiz } from '../../src/quiz/scoring/index.js';
@@ -18,6 +22,10 @@ Pipelining overlaps multiple instruction execution stages to improve throughput.
 `;
 
 describe('OpenRouter quiz generator (nvidia/nemotron-3-ultra-550b-a55b:free)', () => {
+  beforeEach(() => {
+    resetOpenRouterGuards();
+  });
+
   it('strips <think> reasoning blocks and markdown JSON fences cleanly', () => {
     const raw = `<think>Let me analyze the notes carefully and craft 2 questions.</think>
 \`\`\`json
@@ -284,5 +292,211 @@ describe('OpenRouter quiz generator (nvidia/nemotron-3-ultra-550b-a55b:free)', (
     );
     expect(result[0].answer).toBe('Lipid profile');
     expect(result[0].source.statement).toBe('A lipid profile evaluates cholesterol and triglyceride levels.');
+  });
+
+  it('fails over from primary key 429 to backup key on OPENROUTER_MODEL', async () => {
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({ error: 'Primary key rate limited' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  questions: [
+                    {
+                      type: 'true_false',
+                      prompt: 'Cache Memory stores frequently accessed instructions near the processor.',
+                      answer: true,
+                      topic: 'Computer Architecture',
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+      });
+
+    const quiz = await generateQuizWithOpenRouter(SAMPLE_NOTES, {
+      apiKeys: ['test-primary-key', 'test-backup-key'],
+      mode: 'true_false',
+      count: 1,
+      difficulty: 'medium',
+      hasMath: false,
+      fetchImpl: mockFetch,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(mockFetch.mock.calls[0][1].headers.Authorization).toBe('Bearer test-primary-key');
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).model).toBe(OPENROUTER_MODEL);
+    expect(mockFetch.mock.calls[1][1].headers.Authorization).toBe('Bearer test-backup-key');
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).model).toBe(OPENROUTER_MODEL);
+    expect(quiz.model).toBe(OPENROUTER_MODEL);
+    expect(quiz.questions).toHaveLength(1);
+  });
+
+  it('fails over to OPENROUTER_BACKUP_MODEL when both keys fail on OPENROUTER_MODEL', async () => {
+    expect(OPENROUTER_BACKUP_MODEL).toBe('nvidia/nemotron-3.5-lightning:free');
+    expect(OPENROUTER_MODELS).toEqual([OPENROUTER_MODEL, OPENROUTER_BACKUP_MODEL]);
+
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 429, json: async () => ({}) })
+      .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  questions: [
+                    {
+                      type: 'identification',
+                      prompt: 'What technique overlaps multiple instruction execution stages to improve throughput?',
+                      answer: 'Pipelining',
+                      topic: 'Computer Architecture',
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+      });
+
+    const quiz = await generateQuizWithOpenRouter(SAMPLE_NOTES, {
+      apiKeys: ['test-primary-key', 'test-backup-key'],
+      mode: 'identification',
+      count: 1,
+      difficulty: 'medium',
+      hasMath: false,
+      fetchImpl: mockFetch,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).model).toBe(OPENROUTER_MODEL);
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body).model).toBe(OPENROUTER_MODEL);
+    expect(JSON.parse(mockFetch.mock.calls[2][1].body).model).toBe(OPENROUTER_BACKUP_MODEL);
+    expect(mockFetch.mock.calls[2][1].headers.Authorization).toBe('Bearer test-primary-key');
+    expect(quiz.model).toBe(OPENROUTER_BACKUP_MODEL);
+    expect(quiz.questions[0].answer).toBe('Pipelining');
+  });
+
+  it('serves identical repeat requests from the LRU cache without duplicate network calls', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                questions: [
+                  {
+                    type: 'true_false',
+                    prompt: 'Pipelining overlaps multiple instruction execution stages to improve throughput.',
+                    answer: true,
+                    topic: 'Computer Architecture',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    const first = await generateQuizWithOpenRouter(SAMPLE_NOTES, {
+      apiKey: 'test-primary-key',
+      mode: 'true_false',
+      count: 1,
+      difficulty: 'easy',
+      hasMath: false,
+      fetchImpl: mockFetch,
+    });
+    const second = await generateQuizWithOpenRouter(SAMPLE_NOTES, {
+      apiKey: 'test-primary-key',
+      mode: 'true_false',
+      count: 1,
+      difficulty: 'easy',
+      hasMath: false,
+      fetchImpl: mockFetch,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(second.questions).toEqual(first.questions);
+    expect(second).not.toBe(first);
+  });
+
+  it('blocks the 7th request within 60 seconds when enforceRateGuard is enabled', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                questions: [
+                  {
+                    type: 'true_false',
+                    prompt: 'Cache Memory stores frequently accessed instructions near the processor.',
+                    answer: true,
+                    topic: 'Computer Architecture',
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    });
+
+    for (let i = 1; i <= 6; i += 1) {
+      await generateQuizWithOpenRouter(`${SAMPLE_NOTES}\nVariant ${i}`, {
+        apiKey: 'test-primary-key',
+        mode: 'true_false',
+        count: 1,
+        difficulty: 'medium',
+        hasMath: false,
+        enforceRateGuard: true,
+        fetchImpl: mockFetch,
+      });
+    }
+
+    expect(mockFetch).toHaveBeenCalledTimes(6);
+
+    await expect(
+      generateQuizWithOpenRouter(`${SAMPLE_NOTES}\nVariant 7`, {
+        apiKey: 'test-primary-key',
+        mode: 'true_false',
+        count: 1,
+        difficulty: 'medium',
+        hasMath: false,
+        enforceRateGuard: true,
+        fetchImpl: mockFetch,
+      }),
+    ).rejects.toThrow(/rate guard/i);
+
+    expect(mockFetch).toHaveBeenCalledTimes(6);
+  });
+
+  it('redacts OpenRouter keys and Bearer tokens from error messages', () => {
+    const syntheticKey = ['sk-or', 'v1', 'fake1234567890abcdef123456'].join('-');
+    const leaked = `Request failed for ${syntheticKey} with Authorization: Bearer ${syntheticKey}`;
+    const safe = redactSecrets(leaked);
+    expect(safe).not.toContain(syntheticKey);
+    expect(safe).not.toContain('Bearer ');
+    expect(safe).toContain('[REDACTED]');
   });
 });

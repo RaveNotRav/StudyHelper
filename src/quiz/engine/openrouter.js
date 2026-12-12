@@ -1,7 +1,8 @@
 /**
  * Lightweight built-in OpenRouter REST quiz generator (native fetch, zero SDK bloat).
- * Uses `nvidia/nemotron-3-ultra-550b-a55b:free` and outputs the exact schema expected by
- * QuizRunner.jsx and scoreQuiz(), with strict count, quality, and grounding enforcement.
+ * Supports multi-key x multi-model failover (`nvidia/nemotron-3-ultra-550b-a55b:free` ->
+ * `nvidia/nemotron-3.5-lightning:free`), LRU caching, in-flight deduplication,
+ * sliding-window rate guarding, and strict secret redaction.
  */
 
 import { ACTION_VERB_START, BLOCKED_TERMS, MATH_SYMBOL_FRAGMENT } from '../extraction/definitions.js';
@@ -9,6 +10,8 @@ import { detectQuantitativeLesson, fixPdfKerning } from '../extraction/index.js'
 
 export const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 export const OPENROUTER_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
+export const OPENROUTER_BACKUP_MODEL = 'nvidia/nemotron-3.5-lightning:free';
+export const OPENROUTER_MODELS = [OPENROUTER_MODEL, OPENROUTER_BACKUP_MODEL];
 
 const ALLOWED_TYPES = new Set([
   'multiple_choice',
@@ -20,6 +23,13 @@ const ALLOWED_TYPES = new Set([
 
 const MAX_LESSON_CHARS = 28000;
 const REQUEST_TIMEOUT_MS = 45000;
+const MAX_CACHE_ENTRIES = 20;
+const MAX_REQUESTS_PER_MINUTE = 6;
+const WINDOW_MS = 60000;
+
+const responseCache = new Map();
+const inFlightRequests = new Map();
+let requestTimestamps = [];
 
 const VAGUE_PROMPT_PATTERN =
   /^(?:which\s+of\s+the\s+following(?:\s+(?:statements?|options?|choices?))?\s+(?:is|are)\s+(?:true|false|correct|incorrect|accurate|inaccurate)(?:\s+about\s+(?:it|this|that|them))?\s*\??$|what\s+(?:is|are)\s+(?:it|this|that|they|these|those)\s*\??$)/iu;
@@ -31,19 +41,103 @@ const DIFFICULTY_GUIDANCE = {
 };
 
 /**
- * Read the Vite-injected OpenRouter API key without failing in plain Node ESM.
+ * Redact OpenRouter API keys and Bearer tokens from error/log strings.
+ *
+ * @param {unknown} message
+ * @returns {string}
+ */
+export function redactSecrets(message) {
+  return String(message ?? '')
+    .replace(/sk-or-v1-[A-Za-z0-9_-]+/gu, '[REDACTED]')
+    .replace(/Bearer\s+\S+/giu, '[REDACTED]');
+}
+
+/**
+ * Reset in-memory LRU cache, in-flight map, and rate-guard window (primarily for unit tests).
+ */
+export function resetOpenRouterGuards() {
+  responseCache.clear();
+  inFlightRequests.clear();
+  requestTimestamps = [];
+}
+
+/**
+ * Read Vite-injected primary and backup OpenRouter API keys (deduplicated, non-empty).
+ *
+ * @returns {string[]}
+ */
+export function getConfiguredOpenRouterKeys() {
+  try {
+    const env = import.meta.env;
+    const rawKeys = [env?.VITE_OPENROUTER_API_KEY, env?.VITE_OPENROUTER_BACKUP_API_KEY];
+    return [
+      ...new Set(
+        rawKeys
+          .filter((value) => typeof value === 'string')
+          .map((value) => value.trim())
+          .filter(Boolean),
+      ),
+    ];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Read the primary Vite-injected OpenRouter API key without failing in plain Node ESM.
  *
  * @returns {string}
  */
 export function getConfiguredOpenRouterKey() {
-  try {
-    const env = import.meta.env;
-    return typeof env?.VITE_OPENROUTER_API_KEY === 'string'
-      ? env.VITE_OPENROUTER_API_KEY.trim()
-      : '';
-  } catch {
-    return '';
+  return getConfiguredOpenRouterKeys()[0] || '';
+}
+
+/**
+ * Fast deterministic FNV-1a 32-bit hash for LRU cache keying.
+ *
+ * @param {string} input
+ * @returns {string}
+ */
+function hashCacheKey(input) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return `${input.length}:${(hash >>> 0).toString(16)}`;
+}
+
+/**
+ * Shallow-clone a cached quiz payload so callers cannot mutate shared cache state.
+ *
+ * @param {object} quiz
+ * @returns {object}
+ */
+function cloneQuizResult(quiz) {
+  return {
+    ...quiz,
+    questions: quiz.questions.map((q) => ({ ...q })),
+  };
+}
+
+function getCachedQuiz(cacheKey) {
+  if (!responseCache.has(cacheKey)) {
+    return null;
+  }
+  const value = responseCache.get(cacheKey);
+  responseCache.delete(cacheKey);
+  responseCache.set(cacheKey, value);
+  return cloneQuizResult(value);
+}
+
+function setCachedQuiz(cacheKey, value) {
+  if (responseCache.has(cacheKey)) {
+    responseCache.delete(cacheKey);
+  } else if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    responseCache.delete(oldestKey);
+  }
+  responseCache.set(cacheKey, cloneQuizResult(value));
 }
 
 /**
@@ -313,15 +407,20 @@ function buildMessages(lessonText, { mode, count, difficulty, hasMath }) {
 }
 
 /**
- * Generate a quiz via OpenRouter (`nvidia/nemotron-3-ultra-550b-a55b:free`) using native fetch.
+ * Generate a quiz via OpenRouter with multi-key x multi-model failover,
+ * LRU response caching, in-flight deduplication, and sliding-window rate guarding.
  *
  * @param {string} lessonText
  * @param {{
  *   apiKey?: string,
+ *   apiKeys?: string[],
+ *   models?: string[],
  *   mode?: string,
  *   count?: number,
  *   difficulty?: 'easy' | 'medium' | 'hard',
  *   hasMath?: boolean,
+ *   bypassCache?: boolean,
+ *   enforceRateGuard?: boolean,
  *   fetchImpl?: typeof fetch,
  *   signal?: AbortSignal
  * }} [options]
@@ -337,8 +436,16 @@ function buildMessages(lessonText, { mode, count, difficulty, hasMath }) {
  * }>}
  */
 export async function generateQuizWithOpenRouter(lessonText, options = {}) {
-  const apiKey = (options.apiKey ?? getConfiguredOpenRouterKey()).trim();
-  if (!apiKey) {
+  let apiKeys;
+  if (Array.isArray(options.apiKeys)) {
+    apiKeys = [...new Set(options.apiKeys.map((k) => String(k ?? '').trim()).filter(Boolean))];
+  } else if (typeof options.apiKey === 'string') {
+    apiKeys = [options.apiKey.trim()].filter(Boolean);
+  } else {
+    apiKeys = getConfiguredOpenRouterKeys();
+  }
+
+  if (apiKeys.length === 0) {
     throw new Error('OpenRouter API key is not configured.');
   }
 
@@ -361,57 +468,154 @@ export async function generateQuizWithOpenRouter(lessonText, options = {}) {
   const hasMath =
     typeof options.hasMath === 'boolean' ? options.hasMath : detectQuantitativeLesson(text);
 
-  const controller = !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+  const models =
+    Array.isArray(options.models) && options.models.length > 0
+      ? options.models.map((m) => String(m ?? '').trim()).filter(Boolean)
+      : OPENROUTER_MODELS;
+  if (models.length === 0) {
+    throw new Error('No OpenRouter models configured.');
+  }
+
+  const bypassCache = options.bypassCache === true;
+  const cacheKey = hashCacheKey(`${text}::${mode}::${count}::${difficulty}::${hasMath}`);
+
+  if (!bypassCache) {
+    const cached = getCachedQuiz(cacheKey);
+    if (cached) {
+      return cached;
+    }
+    const pending = inFlightRequests.get(cacheKey);
+    if (pending) {
+      return cloneQuizResult(await pending);
+    }
+  }
+
+  const shouldEnforceRateGuard = !options.fetchImpl || options.enforceRateGuard === true;
+  if (shouldEnforceRateGuard) {
+    const now = Date.now();
+    requestTimestamps = requestTimestamps.filter((ts) => now - ts < WINDOW_MS);
+    if (requestTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
+      throw new Error(
+        redactSecrets('OpenRouter local rate guard active; cooling down to offline engine.'),
+      );
+    }
+    requestTimestamps.push(now);
+  }
+
+  const messages = buildMessages(text, { mode, count, difficulty, hasMath });
+
+  const executeFailover = async () => {
+    let lastErrorMessage = 'Unknown OpenRouter failure.';
+    let stopRetries = false;
+
+    for (const activeModel of models) {
+      if (stopRetries) break;
+      for (const activeKey of apiKeys) {
+        if (options.signal?.aborted) {
+          lastErrorMessage = 'Request aborted by caller.';
+          stopRetries = true;
+          break;
+        }
+
+        const controller =
+          !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+
+        try {
+          const response = await fetchImpl(OPENROUTER_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${activeKey}`,
+              'HTTP-Referer': 'https://studyhelper.local',
+              'X-Title': 'StudyHelper',
+            },
+            body: JSON.stringify({
+              model: activeModel,
+              temperature: 0.25,
+              messages,
+            }),
+            signal: options.signal ?? controller?.signal,
+          });
+
+          if (!response.ok) {
+            throw new Error(`OpenRouter request failed with status ${response.status}.`);
+          }
+
+          const payload = await response.json();
+          const content = payload?.choices?.[0]?.message?.content;
+          if (typeof content !== 'string' || !content.trim()) {
+            throw new Error('OpenRouter returned an empty completion.');
+          }
+
+          const cleanedJson = stripReasoningAndFences(content);
+          const parsed = JSON.parse(cleanedJson);
+          const questions = normalizeOpenRouterQuestions(parsed, {
+            mode,
+            count,
+            difficulty,
+            hasMath,
+          });
+
+          if (questions.length === 0) {
+            throw new Error('OpenRouter returned no valid schema-compliant questions.');
+          }
+
+          const result = {
+            mode,
+            requestedCount: count,
+            difficulty,
+            questions,
+            totalValidQuestions: questions.length,
+            engine: 'openrouter',
+            model: activeModel,
+            message: '',
+          };
+
+          if (!bypassCache) {
+            setCachedQuiz(cacheKey, result);
+          }
+
+          return cloneQuizResult(result);
+        } catch (err) {
+          lastErrorMessage = redactSecrets(err?.message || String(err));
+          if (options.signal?.aborted) {
+            stopRetries = true;
+            break;
+          }
+          if (
+            err instanceof TypeError &&
+            typeof navigator !== 'undefined' &&
+            navigator.onLine === false
+          ) {
+            stopRetries = true;
+            break;
+          }
+        } finally {
+          if (timeoutId) {
+            clearTimeout(timeoutId);
+          }
+        }
+      }
+    }
+
+    throw new Error(
+      redactSecrets(
+        `OpenRouter failed across all configured keys/models (last error: ${lastErrorMessage})`,
+      ),
+    );
+  };
+
+  const promise = executeFailover();
+  if (!bypassCache) {
+    inFlightRequests.set(cacheKey, promise);
+  }
 
   try {
-    const response = await fetchImpl(OPENROUTER_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-        'HTTP-Referer': 'https://studyhelper.local',
-        'X-Title': 'StudyHelper',
-      },
-      body: JSON.stringify({
-        model: OPENROUTER_MODEL,
-        temperature: 0.25,
-        messages: buildMessages(text, { mode, count, difficulty, hasMath }),
-      }),
-      signal: options.signal ?? controller?.signal,
-    });
-
-    if (!response.ok) {
-      throw new Error(`OpenRouter request failed with status ${response.status}.`);
-    }
-
-    const payload = await response.json();
-    const content = payload?.choices?.[0]?.message?.content;
-    if (typeof content !== 'string' || !content.trim()) {
-      throw new Error('OpenRouter returned an empty completion.');
-    }
-
-    const cleanedJson = stripReasoningAndFences(content);
-    const parsed = JSON.parse(cleanedJson);
-    const questions = normalizeOpenRouterQuestions(parsed, { mode, count, difficulty, hasMath });
-
-    if (questions.length === 0) {
-      throw new Error('OpenRouter returned no valid schema-compliant questions.');
-    }
-
-    return {
-      mode,
-      requestedCount: count,
-      difficulty,
-      questions,
-      totalValidQuestions: questions.length,
-      engine: 'openrouter',
-      model: OPENROUTER_MODEL,
-      message: '',
-    };
+    return await promise;
   } finally {
-    if (timeoutId) {
-      clearTimeout(timeoutId);
+    if (!bypassCache && inFlightRequests.get(cacheKey) === promise) {
+      inFlightRequests.delete(cacheKey);
     }
   }
 }
