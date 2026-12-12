@@ -1,0 +1,8 @@
+{
+  "appId": "com.studyhelper.app",
+  "appName": "StudyHelper",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

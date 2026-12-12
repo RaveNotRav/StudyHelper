@@ -5,9 +5,17 @@ node_modules/
 # Production build outputs
 dist/
 dist-electron/
+dist-android/
 electron/MyApp/node_modules/
 electron/MyApp/dist/
 coverage/
+
+# Android Capacitor build artifacts & synced web assets
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/local.properties
 
 # Environment and local files
 .env

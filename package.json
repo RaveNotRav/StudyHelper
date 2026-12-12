@@ -12,6 +12,8 @@
     "electron:dev": "concurrently -k \"vite\" \"cross-env WAIT_ON_WEB=true node electron/launch.js\"",
     "electron:build": "vite build && electron-builder",
     "build:exe": "vite build && electron-builder --win",
+    "android:sync": "vite build && cap sync android",
+    "android:open": "cap open android",
     "test": "vitest run",
     "quality:real": "node scripts/quality-real.mjs",
     "verify:goal": "node scripts/verify-goal.mjs",
@@ -19,6 +21,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.344.0",
     "mathjs": "^15.3.0",
@@ -27,6 +30,8 @@
     "react-dom": "^18.2.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
@@ -54,6 +59,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!android/**",
       "!electron/MyApp/**",
       "!node_modules/**/*"
     ],

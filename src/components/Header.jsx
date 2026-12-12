@@ -28,8 +28,9 @@ export function Header({
       style={{
         background: 'var(--titlebar-bg)',
         borderBottom: '1px solid var(--border-subtle)',
-        padding: '0.75rem 1.5rem',
+        padding: 'max(0.75rem, env(safe-area-inset-top)) 1rem 0.75rem 1rem',
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: '1rem',

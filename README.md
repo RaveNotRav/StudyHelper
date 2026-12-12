@@ -103,6 +103,32 @@ npm run build:exe
 
 ---
 
+## Supported Platforms (Windows & Android)
+
+StudyHelper officially targets **Windows Desktop (Electron)** and **Android Phones & Tablets (Capacitor APK)** only. Automated builds run via [build-windows-android.yml](.github/workflows/build-windows-android.yml) on pushes to `main`, `v*` tags, and manual workflow dispatch.
+
+### One-Time GitHub Actions Secret Setup
+In your GitHub repository go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:
+- `VITE_OPENROUTER_API_KEY` — Primary OpenRouter API key.
+- `VITE_OPENROUTER_BACKUP_API_KEY` — Backup OpenRouter API key for automatic failover.
+
+### Downloading Packaged Builds from GitHub Actions
+1. Open the **Actions** tab -> select the latest **Build Windows & Android** workflow run.
+2. Under **Artifacts**, download:
+   - **`StudyHelper-Android-APK`** -> extract and install `StudyHelper-Android.apk` on your Android phone or tablet (enable *Install unknown apps* when prompted).
+   - **`StudyHelper-Windows-Desktop`** -> extract `StudyHelper-Windows.zip` and launch `StudyHelper.exe`.
+
+### Local Android Sync Commands
+```bash
+# Build production web assets and sync into android/
+npm run android:sync
+
+# Open the Android project in Android Studio
+npm run android:open
+```
+
+---
+
 ## Verification Metrics
 
 | Gate | Command | Result |

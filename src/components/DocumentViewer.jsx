@@ -450,7 +450,7 @@ function StudySheetCard({
               : tool === 'eraser'
                 ? 'cell'
                 : 'default',
-          touchAction: tool === 'read' ? 'auto' : 'none',
+          touchAction: tool === 'read' ? 'pan-y pinch-zoom' : 'none',
         }}
       />
     </article>
